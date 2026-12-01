@@ -46,6 +46,7 @@ public static class PanelStateAdapter
             steps = run.Steps, peakTokens = run.PeakTokens,
             elapsedSeconds = (int)Math.Max(0, ((run.CompletedAt ?? now) - run.StartedAt).TotalSeconds),
             costUsd=estimate.RunCost.Usd, cacheSavedUsd=estimate.RunCost.SavedUsd,
+            unknownTierTokens=estimate.RunCost.UnknownTierTokens,
         };
         var data = new
         {
@@ -60,7 +61,9 @@ public static class PanelStateAdapter
             localTotalTokens=local?.TotalTokens, accountCompositionEstimated=estimate.CompositionEstimated,
             sampleTokens=estimate.HistoricalSampleTokens, sampleThrough=estimate.SampleThrough,
             sampleCoverage=account?.Tokens>0 ? (decimal?)Math.Min(1m,(decimal)estimate.HistoricalSampleTokens/account.Tokens.Value) : null,
-            inferredModelTokens=estimate.InferredModelTokens, pricingAsOf=ApiPricingCatalog.AsOf, pricingSource=ApiPricingCatalog.Source,
+            inferredModelTokens=estimate.InferredModelTokens,
+            unknownTierTokens=estimate.AccountCost.UnknownTierTokens, todayUnknownTierTokens=estimate.TodayCost.UnknownTierTokens,
+            pricingAsOf=ApiPricingCatalog.AsOf, pricingSource=ApiPricingCatalog.Source,
             pricingBasis="Current API list price; Standard when tier is unknown; >272K input uses long context; undocumented models use sample rates",
             totalCostUsd=estimate.AccountCost.Usd, totalCacheSavedUsd=estimate.AccountCost.SavedUsd,
             cacheSavedUsd=estimate.AccountCost.SavedUsd,

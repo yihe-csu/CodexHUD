@@ -75,6 +75,11 @@ internal static class EstimateTests
         catch(System.IO.InvalidDataException){}
         var currencyState=PanelStateAdapter.Build(null,Account(),sample,Now,exchange:fx);
         Equal(7.1m,currencyState["exchangeRates"]?["rates"]?["CNY"],"Live FX state contract");
+        Equal(0,currencyState["unknownTierTokens"],"Explicit default tier must not be flagged unknown");
+        var missingTier=Local(Slice("2026-12-01T11:00:00+08:00","gpt-6.2-sol",100000,80000,10000,tier:null!));
+        var missingTierState=PanelStateAdapter.Build(null,Account(),missingTier,Now);
+        Equal(110000,missingTierState["todayUnknownTierTokens"],"Missing service_tier must be surfaced in todayUnknownTierTokens");
+        Equal(110000,missingTierState["currentTurn"]?["unknownTierTokens"],"Missing service_tier must be surfaced in currentTurn.unknownTierTokens");
         Console.WriteLine("PASS: official totals, mixed/unknown model pricing, cached input, Fast/long context, run/today scope and explicit zero.");
     }
 }

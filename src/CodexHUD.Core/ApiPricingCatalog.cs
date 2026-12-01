@@ -22,6 +22,9 @@ public static class ApiPricingCatalog
         using var stream = assembly.GetManifestResourceStream(name)!;
         return JsonDocument.Parse(stream);
     }
+    public static bool IsExplicitServiceTier(string? serviceTier) =>
+        serviceTier?.ToLowerInvariant() is "standard" or "default" or "fast" or "priority" or "ultrafast" or "flex" or "batch";
+
     public static ApiRates? For(ObservedUsage usage)
     {
         var model = usage.Model?.ToLowerInvariant() ?? "";

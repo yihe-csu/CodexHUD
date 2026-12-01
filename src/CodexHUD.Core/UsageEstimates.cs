@@ -5,6 +5,7 @@ public sealed record UsageCost(decimal? Usd, decimal? SavedUsd, ApiRates? Sample
     public decimal? InputUsd { get; init; }
     public decimal? CacheUsd { get; init; }
     public decimal? OutputUsd { get; init; }
+    public long UnknownTierTokens { get; init; }
 }
 public sealed record EstimateSnapshot(TokenBreakdown? AccountComposition, UsageCost AccountCost,
     long HistoricalSampleTokens, DateOnly? SampleThrough, bool CompositionEstimated,
@@ -56,10 +57,8 @@ public static class UsageEstimates
         }
         if (todayCount is null) dayCost = Unknown;
         var run = local?.CurrentRun;
-        var runUsage = run is null ? [] : observed.Where(e => e.At >= run.StartedAt
-            && (run.CompletedAt is null || e.At <= run.CompletedAt)
-            && (e.SessionId == run.SessionId && (e.TurnId is null || e.TurnId == run.Id)
-                || run.IncludedSessionIds.Contains(e.SessionId))).ToArray();
+        var runUsage = run is null ? [] : observed.Where(e => MatchesRun(e.SessionId, e.TurnId, e.At,
+            run.SessionId, run.Id, run.StartedAt, run.CompletedAt, run.IncludedSessionIds)).ToArray();
         var runCost = run is null || (run.Tokens.TotalTokens>0 && runUsage.Length==0) ? Unknown : Price(runUsage, allCost.SampleRates);
         var session = observed.Where(e => e.SessionId == local?.LatestSessionId).ToArray();
         var sessionCost=local?.SourceAvailable != true || (local.LatestSessionTokens>0 && session.Length==0)
@@ -69,6 +68,12 @@ public static class UsageEstimates
             local?.TotalTokens ?? 0,allCost.InferredTokens);
     }
     public static DateOnly LocalDay(DateTimeOffset at) => DateOnly.FromDateTime(at.LocalDateTime);
+    public static bool MatchesRun(string sessionId, string? turnId, DateTimeOffset at,
+        string runSessionId, string runId, DateTimeOffset startedAt, DateTimeOffset? completedAt,
+        IReadOnlyCollection<string> includedChildSessions) =>
+        at >= startedAt && (completedAt is null || at <= completedAt)
+        && ((sessionId == runSessionId && (turnId is null || turnId == runId))
+            || includedChildSessions.Contains(sessionId));
     private static TokenBreakdown Sum(IEnumerable<ObservedUsage> usage) =>
         usage.Aggregate(TokenBreakdown.Zero,(sum,item)=>sum.Add(item.Tokens));
 
@@ -76,9 +81,11 @@ public static class UsageEstimates
     {
         decimal cost=0,saved=0,inputWeight=0,cacheWeight=0,outputWeight=0,weight=0,inp=0,cac=0,output=0;
         decimal inputCount=0,cacheCount=0,outputCount=0;
+        long unknownTierTokens = 0;
         var unknown=TokenBreakdown.Zero;
         foreach(var item in usage)
         {
+            if(!ApiPricingCatalog.IsExplicitServiceTier(item.ServiceTier)) unknownTierTokens += item.Tokens.TotalTokens;
             if(ApiPricingCatalog.For(item) is not { } rates) { unknown=unknown.Add(item.Tokens);continue; }
             cost+=rates.Cost(item.Tokens);saved+=rates.Saved(item.Tokens);
             inp+=item.Tokens.UncachedInputTokens*rates.Input/1_000_000m;
@@ -94,13 +101,13 @@ public static class UsageEstimates
             outputCount>0 ? output*1_000_000m/outputCount : outputWeight/weight) : fallback;
         if(unknown.TotalTokens>0)
         {
-            if(sampleRates is null)return new(null,null,null,unknown.TotalTokens);
+            if(sampleRates is null)return new(null,null,null,unknown.TotalTokens) { UnknownTierTokens=unknownTierTokens };
             cost+=sampleRates.Cost(unknown);saved+=sampleRates.Saved(unknown);
             inp+=unknown.UncachedInputTokens*sampleRates.Input/1_000_000m;
             cac+=unknown.CachedInputTokens*sampleRates.Cache/1_000_000m;
             output+=unknown.OutputTokens*sampleRates.Output/1_000_000m;
         }
-        return new(cost,saved,sampleRates,unknown.TotalTokens) { InputUsd=inp,CacheUsd=cac,OutputUsd=output };
+        return new(cost,saved,sampleRates,unknown.TotalTokens) { InputUsd=inp,CacheUsd=cac,OutputUsd=output,UnknownTierTokens=unknownTierTokens };
     }
     public static TokenBreakdown Scale(TokenBreakdown sample, long target)
     {

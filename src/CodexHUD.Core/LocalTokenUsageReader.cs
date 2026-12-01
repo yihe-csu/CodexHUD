@@ -182,7 +182,7 @@ public sealed class LocalTokenUsageReader
             if (kind.GetString() == "turn_context")
             {
                 entry.Model = String(payload, "model") ?? entry.Model;
-                entry.ServiceTier = String(payload, "service_tier") ?? String(payload, "speed");
+                entry.ServiceTier = String(payload, "service_tier") ?? String(payload, "speed") ?? entry.ServiceTier;
                 entry.CurrentTurnId = String(payload, "turn_id") ?? entry.CurrentTurnId;
                 return;
             }
@@ -237,30 +237,31 @@ public sealed class LocalTokenUsageReader
         {
             var session = new SessionTotal { Auxiliary = group.Any(file => file.Auxiliary) };
             sessions[group.Key] = session;
-            UsageEvent? previous = null;
-            // Reconcile copies of the same session before deriving deltas. A complete archive
-            // can fill a gap in an active/truncated file irrespective of enumeration order.
-            var events = group.SelectMany(file => file.Events).GroupBy(entry => entry.Key)
-                .Select(g => g.OrderByDescending(e => e.Last is not null).First()).OrderBy(entry => entry.At);
-            foreach (var entry in events)
+            // Derive deltas strictly within each file stream before deduplicating across copies
+            // of the same session. Never subtract cumulative totals from different file baselines.
+            foreach (var file in group.OrderBy(f => f.StartedAt).ThenByDescending(f => f.Events.Count))
             {
-                if (previous?.Total == entry.Total) continue;
-                var delta = previous is null ? null : entry.Total.Subtract(previous.Total);
-                var reliable = delta?.IsValid == true;
-                if (!reliable) delta = entry.Last;
-                var candidate = delta is { IsValid: true } ? new Contribution(delta, group.Key, entry.At, entry.Model,
-                    reliable ? previous!.At : null, entry.TurnId, entry.ServiceTier, entry.Last?.InputTokens ?? delta.InputTokens) : null;
-                previous = entry;
-                if (candidate is null) { invalid++; continue; }
-                if (candidate.Usage.TotalTokens == 0) continue;
-                if (contributions.TryGetValue(entry.Key, out var old))
+                UsageEvent? previous = null;
+                foreach (var entry in file.Events.OrderBy(e => e.At))
                 {
-                    duplicates++;
-                    // Prefer a known, closer preceding snapshot to a carried-in baseline.
-                    if (candidate.PreviousAt is not null && (old.PreviousAt is null || candidate.PreviousAt > old.PreviousAt))
-                        contributions[entry.Key] = candidate;
+                    if (previous?.Total == entry.Total) continue;
+                    var delta = previous is null ? null : entry.Total.Subtract(previous.Total);
+                    var reliable = delta?.IsValid == true;
+                    if (!reliable) delta = entry.Last;
+                    var candidate = delta is { IsValid: true } ? new Contribution(delta, group.Key, entry.At, entry.Model,
+                        reliable ? previous!.At : null, entry.TurnId, entry.ServiceTier, entry.Last?.InputTokens ?? delta.InputTokens) : null;
+                    previous = entry;
+                    if (candidate is null) { invalid++; continue; }
+                    if (candidate.Usage.TotalTokens == 0) continue;
+                    if (contributions.TryGetValue(entry.Key, out var old))
+                    {
+                        duplicates++;
+                        // Prefer a known, closer preceding snapshot from the same stream to a carried-in baseline.
+                        if (candidate.PreviousAt is not null && (old.PreviousAt is null || candidate.PreviousAt > old.PreviousAt))
+                            contributions[entry.Key] = candidate;
+                    }
+                    else contributions[entry.Key] = candidate;
                 }
-                else contributions[entry.Key] = candidate;
             }
         }
         foreach (var entry in contributions.Values)
@@ -300,19 +301,20 @@ public sealed class LocalTokenUsageReader
             foreach (var file in files)
                 if (file.ParentSessionId is not null && included.Contains(file.ParentSessionId) && included.Add(file.SessionId)) changed = true;
         } while (changed);
+        var childSessions = included.Where(id => id != sessionId).ToArray();
         var usage = TokenBreakdown.Zero;
         long peak = 0;
         var steps = 0;
         foreach (var contribution in contributions)
         {
-            if (!included.Contains(contribution.SessionId) || contribution.At < start.Event.At
-                || (ended is not null && contribution.At > ended.At)) continue;
+            if (!UsageEstimates.MatchesRun(contribution.SessionId, contribution.TurnId, contribution.At,
+                sessionId, start.Event.Id, start.Event.At, ended?.At, childSessions)) continue;
             usage = usage.Add(contribution.Usage);
             peak = Math.Max(peak, contribution.Usage.TotalTokens);
             steps++;
         }
         return new LocalRunSnapshot(sessionId, start.Event.Id, start.Event.At, ended?.At, ended is null, usage, steps, peak)
-        { IncludedSessionIds = included.Where(id => id != sessionId).ToArray() };
+        { IncludedSessionIds = childSessions };
     }
 
     private async Task<Ledger> LoadAsync(CancellationToken cancellationToken)

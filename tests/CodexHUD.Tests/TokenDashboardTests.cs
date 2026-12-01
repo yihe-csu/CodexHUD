@@ -113,6 +113,29 @@ internal static class TokenDashboardTests
             var hugeSnapshot=await new LocalTokenUsageReader([huge],Path.Combine(root,"huge-cache.json")).RefreshAsync(CancellationToken.None);
             Equal(0,hugeSnapshot.InvalidRecords,"unrelated oversized compacted records are not invalid usage");
             if(hugeSnapshot.Usage.Single().ServiceTier!="priority")throw new Exception("Observed service tier was lost");
+
+            // Regression: interleaved logs for the same SessionId with independent cumulative baselines must not cross-subtract
+            var interleaved = Path.Combine(root, "interleaved");
+            Directory.CreateDirectory(interleaved);
+            string TurnCtx(string turnId, string? tier = null) => JsonSerializer.Serialize(new
+            { type = "turn_context", payload = new { model = "gpt-6.2-sol", turn_id = turnId, service_tier = tier } }) + "\n";
+            await File.WriteAllTextAsync(Path.Combine(interleaved, "stream-a.jsonl"), Meta("shared")
+                + TurnCtx("turn-a", "ultrafast") + TurnCtx("turn-a", null)
+                + Life("task_started", 10).Replace("\"turn\"", "\"turn-a\"")
+                + Event(12, 72_200_000, 70_000_000, 200_000, 200_000, 180_000, 10_000)
+                + Event(14, 72_480_000, 70_250_000, 210_000, 280_000, 250_000, 10_000));
+            await File.WriteAllTextAsync(Path.Combine(interleaved, "stream-b.jsonl"), Meta("shared")
+                + TurnCtx("turn-b", null)
+                + Life("task_started", 11).Replace("\"turn\"", "\"turn-b\"")
+                + Event(13, 280_000, 250_000, 8_819, 280_000, 250_000, 8_819)
+                + Event(15, 570_000, 500_000, 18_819, 290_000, 250_000, 10_000));
+            var interSnap = await new LocalTokenUsageReader([interleaved], Path.Combine(root, "inter-cache.json")).RefreshAsync(CancellationToken.None);
+            // Expected total: stream-a (210_000 + 290_000 = 500_000) + stream-b (288_819 + 300_000 = 588_819) = 1_088_819
+            Equal(1_088_819, interSnap.TotalTokens, "interleaved streams with different baselines must compute deltas per stream");
+            // CurrentRun is latest task_started (turn-b at :11) and must exclude turn-a tokens so run tokens match run cost
+            Equal(588_819, interSnap.CurrentRun!.Tokens.TotalTokens, "run tokens must filter by TurnId identically to run cost");
+            if (interSnap.Usage.Count(u => u.TurnId == "turn-a" && u.ServiceTier == "ultrafast") != 2)
+                throw new Exception("Subsequent turn_context without service_tier must not wipe prior ServiceTier");
         }
         finally
         {
