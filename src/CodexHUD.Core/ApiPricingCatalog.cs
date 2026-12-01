@@ -12,6 +12,7 @@ public sealed record ApiRates(decimal Input, decimal Cache, decimal Output)
 
 public static class ApiPricingCatalog
 {
+    private static readonly DateTimeOffset UltrafastPromoEnd = new(2027, 3, 1, 0, 0, 0, TimeSpan.FromHours(-8));
     private static readonly JsonDocument Data = Load();
     public static string AsOf => Data.RootElement.GetProperty("asOf").GetString()!;
     public static string Source => Data.RootElement.GetProperty("source").GetString()!;
@@ -28,6 +29,7 @@ public static class ApiPricingCatalog
     public static ApiRates? For(ObservedUsage usage)
     {
         var model = usage.Model?.ToLowerInvariant() ?? "";
+        var resolvedModel = model;
         var models = Data.RootElement.GetProperty("models");
         if (!models.TryGetProperty(model, out var item))
         {
@@ -35,6 +37,7 @@ public static class ApiPricingCatalog
             var match = models.EnumerateObject().FirstOrDefault(p => model.StartsWith(p.Name + "-", StringComparison.Ordinal)
                 && DateOnly.TryParseExact(model[(p.Name.Length + 1)..], "yyyy-MM-dd", out _));
             if (match.Value.ValueKind == JsonValueKind.Undefined) return null;
+            resolvedModel = match.Name;
             item = match.Value;
         }
         var tier = usage.ServiceTier?.ToLowerInvariant() switch
@@ -47,7 +50,9 @@ public static class ApiPricingCatalog
         if((usage.RequestInputTokens ?? usage.Tokens.InputTokens)>272000 && values.Length<6
             && item.GetProperty("standard").GetArrayLength()>=6)return null;
         var offset = (usage.RequestInputTokens ?? usage.Tokens.InputTokens) > 272000 && values.Length >= 6 ? 3 : 0;
-        var multiplier = 1m;
+        // gpt-6.2 Ultrafast 3x promotional pricing transitions to 6x starting 2027-03-01 00:00 PST.
+        var multiplier = tier == "ultrafast" && resolvedModel is "gpt-6.2-sol" or "gpt-6.2-astra"
+            && usage.At >= UltrafastPromoEnd ? 2m : 1m;
         return new(values[offset] * multiplier, values[offset + 1] * multiplier, values[offset + 2] * multiplier);
     }
 }

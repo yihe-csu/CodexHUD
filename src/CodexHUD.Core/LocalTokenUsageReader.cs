@@ -9,7 +9,7 @@ namespace CodexHUD.Core;
 // Numeric-only append ledger: conversation text is neither retained nor cached.
 public sealed class LocalTokenUsageReader
 {
-    private const int CacheVersion = 4;
+    private const int CacheVersion = 5;
     private const int MaxLineBytes = 16 * 1024 * 1024;
     private readonly string[] _roots;
     private readonly string _cachePath;
@@ -162,7 +162,8 @@ public sealed class LocalTokenUsageReader
     private static void ProcessLine(ReadOnlySpan<byte> line, FileLedger entry)
     {
         if (line.IndexOf("token_count"u8) < 0 && line.IndexOf("session_meta"u8) < 0 && line.IndexOf("turn_context"u8) < 0
-            && line.IndexOf("task_started"u8) < 0 && line.IndexOf("task_complete"u8) < 0 && line.IndexOf("turn_aborted"u8) < 0)
+            && line.IndexOf("task_started"u8) < 0 && line.IndexOf("task_complete"u8) < 0 && line.IndexOf("turn_aborted"u8) < 0
+            && line.IndexOf("thread_settings_applied"u8) < 0)
             return;
         try
         {
@@ -184,6 +185,15 @@ public sealed class LocalTokenUsageReader
                 entry.Model = String(payload, "model") ?? entry.Model;
                 entry.ServiceTier = String(payload, "service_tier") ?? String(payload, "speed") ?? entry.ServiceTier;
                 entry.CurrentTurnId = String(payload, "turn_id") ?? entry.CurrentTurnId;
+                entry.CurrentRootTurnId = String(payload, "root_turn_id") ?? entry.CurrentRootTurnId;
+                return;
+            }
+            if (kind.GetString() == "event_msg" && String(payload, "type") == "thread_settings_applied")
+            {
+                var settings = payload.TryGetProperty("thread_settings", out var ts) && ts.ValueKind == JsonValueKind.Object ? ts : payload;
+                entry.Model = String(settings, "model") ?? entry.Model;
+                var tier = String(settings, "service_tier") ?? String(settings, "speed");
+                if (tier is not null) entry.ServiceTier = tier;
                 return;
             }
             if (kind.GetString() == "event_msg" && String(payload, "type") is "task_started" or "task_complete" or "turn_aborted")
@@ -191,10 +201,12 @@ public sealed class LocalTokenUsageReader
                 if (Timestamp(root, "timestamp") is { } time)
                 {
                     var turnId = String(payload, "turn_id") ?? entry.CurrentTurnId;
+                    var rootTurnId = String(payload, "root_turn_id") ?? entry.CurrentRootTurnId;
+                    if (rootTurnId is not null) entry.CurrentRootTurnId = rootTurnId;
                     if (turnId is not null)
                     {
                         entry.CurrentTurnId = turnId;
-                        entry.Runs.Add(new RunEvent(turnId, String(payload, "type")!, time));
+                        entry.Runs.Add(new RunEvent(turnId, String(payload, "type")!, time, rootTurnId ?? turnId));
                     }
                 }
                 return;
@@ -210,7 +222,7 @@ public sealed class LocalTokenUsageReader
             var keyText = string.Create(CultureInfo.InvariantCulture,
                 $"{at.UtcTicks}:{total.InputTokens}:{total.CachedInputTokens}:{total.OutputTokens}");
             var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(keyText)));
-            entry.Events.Add(new UsageEvent(key, total, lastUsage, at, entry.Model, entry.CurrentTurnId, entry.ServiceTier));
+            entry.Events.Add(new UsageEvent(key, total, lastUsage, at, entry.Model, entry.CurrentTurnId, entry.ServiceTier, entry.CurrentRootTurnId));
         }
         catch (Exception error) when (error is JsonException or InvalidOperationException or FormatException or OverflowException)
         { entry.InvalidRecords++; }
@@ -237,26 +249,28 @@ public sealed class LocalTokenUsageReader
         {
             var session = new SessionTotal { Auxiliary = group.Any(file => file.Auxiliary) };
             sessions[group.Key] = session;
-            // Derive deltas strictly within each file stream before deduplicating across copies
-            // of the same session. Never subtract cumulative totals from different file baselines.
-            foreach (var file in group.OrderBy(f => f.StartedAt).ThenByDescending(f => f.Events.Count))
+            // Cluster files that share a common event AND remain monotonically non-decreasing when merged
+            // (reconciles complementary/overlapping archives without double-counting), while keeping
+            // independent cumulative baselines (e.g. interleaved streams) strictly isolated.
+            var clusters = BuildBaselineClusters(group.OrderBy(f => f.StartedAt).ThenByDescending(f => f.Events.Count));
+            foreach (var cluster in clusters)
             {
                 UsageEvent? previous = null;
-                foreach (var entry in file.Events.OrderBy(e => e.At))
+                foreach (var entry in cluster)
                 {
                     if (previous?.Total == entry.Total) continue;
                     var delta = previous is null ? null : entry.Total.Subtract(previous.Total);
                     var reliable = delta?.IsValid == true;
                     if (!reliable) delta = entry.Last;
                     var candidate = delta is { IsValid: true } ? new Contribution(delta, group.Key, entry.At, entry.Model,
-                        reliable ? previous!.At : null, entry.TurnId, entry.ServiceTier, entry.Last?.InputTokens ?? delta.InputTokens) : null;
+                        reliable ? previous!.At : null, entry.TurnId, entry.ServiceTier, entry.Last?.InputTokens ?? delta.InputTokens, entry.RootTurnId) : null;
                     previous = entry;
                     if (candidate is null) { invalid++; continue; }
                     if (candidate.Usage.TotalTokens == 0) continue;
                     if (contributions.TryGetValue(entry.Key, out var old))
                     {
                         duplicates++;
-                        // Prefer a known, closer preceding snapshot from the same stream to a carried-in baseline.
+                        // Prefer a known, closer preceding snapshot from the same baseline to a carried-in baseline.
                         if (candidate.PreviousAt is not null && (old.PreviousAt is null || candidate.PreviousAt > old.PreviousAt))
                             contributions[entry.Key] = candidate;
                     }
@@ -279,8 +293,48 @@ public sealed class LocalTokenUsageReader
             DateTimeOffset.UtcNow, unreadable, invalid, duplicates)
         {
             CurrentRun = run, LatestSessionId = sessions.FirstOrDefault(p => ReferenceEquals(p.Value, latest)).Key,
-            Usage = contributions.Values.Select(e => new ObservedUsage(e.SessionId,e.TurnId,e.At,e.Usage,e.Model,e.ServiceTier,e.RequestInputTokens)).ToArray()
+            Usage = contributions.Values.Select(e => new ObservedUsage(e.SessionId,e.TurnId,e.At,e.Usage,e.Model,e.ServiceTier,e.RequestInputTokens,e.RootTurnId)).ToArray()
         };
+    }
+
+    private static List<List<UsageEvent>> BuildBaselineClusters(IEnumerable<FileLedger> files)
+    {
+        var clusters = new List<(HashSet<string> Keys, List<UsageEvent> Events)>();
+        foreach (var file in files)
+        {
+            var fileEvents = file.Events.GroupBy(e => e.Key)
+                .Select(g => g.OrderByDescending(e => e.Last is not null).First())
+                .OrderBy(e => e.At).ToList();
+            if (fileEvents.Count == 0) continue;
+            var mergedIntoExisting = false;
+            for (var i = 0; i < clusters.Count; i++)
+            {
+                var (keys, existing) = clusters[i];
+                if (!fileEvents.Any(e => keys.Contains(e.Key))) continue;
+                var candidate = existing.Concat(fileEvents)
+                    .GroupBy(e => e.Key)
+                    .Select(g => g.OrderByDescending(e => e.Last is not null).First())
+                    .OrderBy(e => e.At).ToList();
+                if (!IsMonotonicTotal(candidate)) continue;
+                foreach (var e in fileEvents) keys.Add(e.Key);
+                clusters[i] = (keys, candidate);
+                mergedIntoExisting = true;
+                break;
+            }
+            if (!mergedIntoExisting)
+                clusters.Add((new HashSet<string>(fileEvents.Select(e => e.Key), StringComparer.Ordinal), fileEvents));
+        }
+        return clusters.Select(c => c.Events).ToList();
+    }
+
+    private static bool IsMonotonicTotal(List<UsageEvent> ordered)
+    {
+        for (var i = 1; i < ordered.Count; i++)
+        {
+            if (ordered[i].Total == ordered[i - 1].Total) continue;
+            if (!ordered[i].Total.Subtract(ordered[i - 1].Total).IsValid) return false;
+        }
+        return true;
     }
 
     private static LocalRunSnapshot? BuildRun(FileLedger[] files, IEnumerable<Contribution> contributions)
@@ -302,19 +356,20 @@ public sealed class LocalTokenUsageReader
                 if (file.ParentSessionId is not null && included.Contains(file.ParentSessionId) && included.Add(file.SessionId)) changed = true;
         } while (changed);
         var childSessions = included.Where(id => id != sessionId).ToArray();
+        var runRootTurnId = start.Event.RootTurnId ?? start.Event.Id;
         var usage = TokenBreakdown.Zero;
         long peak = 0;
         var steps = 0;
         foreach (var contribution in contributions)
         {
-            if (!UsageEstimates.MatchesRun(contribution.SessionId, contribution.TurnId, contribution.At,
-                sessionId, start.Event.Id, start.Event.At, ended?.At, childSessions)) continue;
+            if (!UsageEstimates.MatchesRun(contribution.SessionId, contribution.TurnId, contribution.RootTurnId, contribution.At,
+                sessionId, start.Event.Id, runRootTurnId, start.Event.At, ended?.At, childSessions)) continue;
             usage = usage.Add(contribution.Usage);
             peak = Math.Max(peak, contribution.Usage.TotalTokens);
             steps++;
         }
         return new LocalRunSnapshot(sessionId, start.Event.Id, start.Event.At, ended?.At, ended is null, usage, steps, peak)
-        { IncludedSessionIds = childSessions };
+        { IncludedSessionIds = childSessions, RootTurnId = runRootTurnId };
     }
 
     private async Task<Ledger> LoadAsync(CancellationToken cancellationToken)
@@ -384,13 +439,14 @@ public sealed class LocalTokenUsageReader
         public string? TailHash { get; set; }
         public List<UsageEvent> Events { get; set; } = [];
         public string? CurrentTurnId { get; set; }
+        public string? CurrentRootTurnId { get; set; }
         public List<RunEvent> Runs { get; set; } = [];
     }
     public sealed record UsageEvent(string Key, TokenBreakdown Total, TokenBreakdown? Last, DateTimeOffset At, string? Model,
-        string? TurnId = null, string? ServiceTier = null);
-    public sealed record RunEvent(string Id, string Kind, DateTimeOffset At);
+        string? TurnId = null, string? ServiceTier = null, string? RootTurnId = null);
+    public sealed record RunEvent(string Id, string Kind, DateTimeOffset At, string? RootTurnId = null);
     private sealed record Contribution(TokenBreakdown Usage, string SessionId, DateTimeOffset At, string? Model, DateTimeOffset? PreviousAt,
-        string? TurnId, string? ServiceTier, long RequestInputTokens);
+        string? TurnId, string? ServiceTier, long RequestInputTokens, string? RootTurnId = null);
     private sealed class SessionTotal
     {
         public bool Auxiliary;

@@ -80,6 +80,11 @@ internal static class EstimateTests
         var missingTierState=PanelStateAdapter.Build(null,Account(),missingTier,Now);
         Equal(110000,missingTierState["todayUnknownTierTokens"],"Missing service_tier must be surfaced in todayUnknownTierTokens");
         Equal(110000,missingTierState["currentTurn"]?["unknownTierTokens"],"Missing service_tier must be surfaced in currentTurn.unknownTierTokens");
+        // Ultrafast 3x promo before 2027-03-01 PST vs 6x post-promo
+        var promoBeforeCost=UsageEstimates.Price([new ObservedUsage("s","r",DateTimeOffset.Parse("2027-02-28T23:59:59-08:00"),new TokenBreakdown(100000,80000,10000),"gpt-6.2-sol","ultrafast",100000)]);
+        if(promoBeforeCost.Usd!=.444m)throw new Exception("Ultrafast 3x promo before 2027-03-01 PST: expected 0.444, got "+promoBeforeCost.Usd);
+        var promoAfterCost=UsageEstimates.Price([new ObservedUsage("s","r",DateTimeOffset.Parse("2027-03-01T00:00:00-08:00"),new TokenBreakdown(100000,80000,10000),"gpt-6.2-sol","ultrafast",100000)]);
+        if(promoAfterCost.Usd!=.888m)throw new Exception("Ultrafast 6x rate starting 2027-03-01 PST: expected 0.888, got "+promoAfterCost.Usd);
         Console.WriteLine("PASS: official totals, mixed/unknown model pricing, cached input, Fast/long context, run/today scope and explicit zero.");
     }
 }

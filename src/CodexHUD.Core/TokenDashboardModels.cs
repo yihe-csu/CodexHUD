@@ -30,7 +30,7 @@ public sealed record LocalTokenSnapshot(
 }
 
 public sealed record ObservedUsage(string SessionId, string? TurnId, DateTimeOffset At,
-    TokenBreakdown Tokens, string? Model, string? ServiceTier = null, long? RequestInputTokens = null);
+    TokenBreakdown Tokens, string? Model, string? ServiceTier = null, long? RequestInputTokens = null, string? RootTurnId = null);
 
 public sealed record DailyTokenBucket(DateOnly Date, long Tokens);
 

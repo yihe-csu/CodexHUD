@@ -57,8 +57,9 @@ public static class UsageEstimates
         }
         if (todayCount is null) dayCost = Unknown;
         var run = local?.CurrentRun;
-        var runUsage = run is null ? [] : observed.Where(e => MatchesRun(e.SessionId, e.TurnId, e.At,
-            run.SessionId, run.Id, run.StartedAt, run.CompletedAt, run.IncludedSessionIds)).ToArray();
+        var runRootTurnId = run?.RootTurnId ?? run?.Id;
+        var runUsage = run is null ? [] : observed.Where(e => MatchesRun(e.SessionId, e.TurnId, e.RootTurnId, e.At,
+            run.SessionId, run.Id, runRootTurnId, run.StartedAt, run.CompletedAt, run.IncludedSessionIds)).ToArray();
         var runCost = run is null || (run.Tokens.TotalTokens>0 && runUsage.Length==0) ? Unknown : Price(runUsage, allCost.SampleRates);
         var session = observed.Where(e => e.SessionId == local?.LatestSessionId).ToArray();
         var sessionCost=local?.SourceAvailable != true || (local.LatestSessionTokens>0 && session.Length==0)
@@ -68,12 +69,16 @@ public static class UsageEstimates
             local?.TotalTokens ?? 0,allCost.InferredTokens);
     }
     public static DateOnly LocalDay(DateTimeOffset at) => DateOnly.FromDateTime(at.LocalDateTime);
-    public static bool MatchesRun(string sessionId, string? turnId, DateTimeOffset at,
-        string runSessionId, string runId, DateTimeOffset startedAt, DateTimeOffset? completedAt,
-        IReadOnlyCollection<string> includedChildSessions) =>
-        at >= startedAt && (completedAt is null || at <= completedAt)
-        && ((sessionId == runSessionId && (turnId is null || turnId == runId))
-            || includedChildSessions.Contains(sessionId));
+    public static bool MatchesRun(string sessionId, string? turnId, string? rootTurnId, DateTimeOffset at,
+        string runSessionId, string runId, string? runRootTurnId, DateTimeOffset startedAt, DateTimeOffset? completedAt,
+        IReadOnlyCollection<string> includedChildSessions)
+    {
+        if (at < startedAt || (completedAt is not null && at > completedAt)) return false;
+        if (sessionId == runSessionId) return turnId is null || turnId == runId;
+        if (!includedChildSessions.Contains(sessionId)) return false;
+        if (rootTurnId is not null && runRootTurnId is not null) return rootTurnId == runRootTurnId;
+        return true;
+    }
     private static TokenBreakdown Sum(IEnumerable<ObservedUsage> usage) =>
         usage.Aggregate(TokenBreakdown.Zero,(sum,item)=>sum.Add(item.Tokens));
 

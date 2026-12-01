@@ -8,4 +8,5 @@ public sealed record LocalRunSnapshot(string SessionId, string Id, DateTimeOffse
     bool IsRunning, TokenBreakdown Tokens, int Steps, long PeakTokens)
 {
     public IReadOnlyList<string> IncludedSessionIds { get; init; } = [];
+    public string? RootTurnId { get; init; }
 }

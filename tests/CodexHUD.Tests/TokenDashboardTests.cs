@@ -136,6 +136,54 @@ internal static class TokenDashboardTests
             Equal(588_819, interSnap.CurrentRun!.Tokens.TotalTokens, "run tokens must filter by TurnId identically to run cost");
             if (interSnap.Usage.Count(u => u.TurnId == "turn-a" && u.ServiceTier == "ultrafast") != 2)
                 throw new Exception("Subsequent turn_context without service_tier must not wipe prior ServiceTier");
+
+            // Regression 1: thread_settings_applied switches service_tier to ultrafast and back to default (standard)
+            var tierDir = Path.Combine(root, "tier-switch");
+            Directory.CreateDirectory(tierDir);
+            string SettingsEvent(string model, string tier) => JsonSerializer.Serialize(new
+            { type = "event_msg", payload = new { type = "thread_settings_applied", thread_settings = new { model, service_tier = tier } } }) + "\n";
+            await File.WriteAllTextAsync(Path.Combine(tierDir, "tier.jsonl"), Meta("tier-s")
+                + SettingsEvent("gpt-6.2-sol", "ultrafast")
+                + Event(10, 100_000, 80_000, 10_000, 100_000, 80_000, 10_000)
+                + SettingsEvent("gpt-6.2-sol", "default")
+                + Event(11, 200_000, 160_000, 20_000, 100_000, 80_000, 10_000));
+            var tierSnap = await new LocalTokenUsageReader([tierDir], Path.Combine(root, "tier-cache.json")).RefreshAsync(CancellationToken.None);
+            var tierEvents = tierSnap.Usage.OrderBy(u => u.At).ToArray();
+            if (tierEvents.Length != 2 || tierEvents[0].ServiceTier != "ultrafast" || tierEvents[1].ServiceTier != "default")
+                throw new Exception("thread_settings_applied must update service_tier to ultrafast and back to default");
+            var tierCost = UsageEstimates.Price(tierEvents);
+            // 1st slice: ultrafast 3x ($0.444), 2nd slice: standard 1x ($0.148) -> total $0.592
+            if (tierCost.Usd != 0.592m || tierCost.UnknownTierTokens != 0)
+                throw new Exception($"Expected $0.592 (ultrafast $0.444 + standard $0.148), got {tierCost.Usd} (unknownTier={tierCost.UnknownTierTokens})");
+
+            // Regression 2: complementary archives sharing a common event must reconcile to 400 (not 500)
+            var compDir = Path.Combine(root, "complementary");
+            Directory.CreateDirectory(compDir);
+            var c1 = Event(20, 90, 70, 10, 90, 70, 10);
+            var c2 = Event(21, 180, 140, 20, 90, 70, 10);
+            var c3 = Event(22, 270, 210, 30, 90, 70, 10);
+            var c4 = Event(23, 360, 280, 40, 90, 70, 10);
+            await File.WriteAllTextAsync(Path.Combine(compDir, "copy-a.jsonl"), Meta("comp") + c1 + c3);
+            await File.WriteAllTextAsync(Path.Combine(compDir, "copy-b.jsonl"), Meta("comp") + c1 + c2 + c4);
+            var compSnap = await new LocalTokenUsageReader([compDir], Path.Combine(root, "comp-cache.json")).RefreshAsync(CancellationToken.None);
+            Equal(400, compSnap.TotalTokens, "complementary archives on the same baseline must not double-count");
+
+            // Regression 3: late child subagent event from previous root_turn_id must not leak into current run
+            var childRootDir = Path.Combine(root, "child-root");
+            Directory.CreateDirectory(childRootDir);
+            string LifeRoot(string kind, int sec, string turnId, string rootId) => JsonSerializer.Serialize(new
+            { timestamp = $"2026-12-01T00:00:{sec:00}Z", type = "event_msg", payload = new { type = kind, turn_id = turnId, root_turn_id = rootId } }) + "\n";
+            string CtxRoot(string turnId, string rootId) => JsonSerializer.Serialize(new
+            { type = "turn_context", payload = new { model = "gpt-6.2-sol", turn_id = turnId, root_turn_id = rootId, service_tier = "default" } }) + "\n";
+            await File.WriteAllTextAsync(Path.Combine(childRootDir, "main.jsonl"), Meta("parent-s")
+                + LifeRoot("task_started", 30, "turn-1", "turn-1") + LifeRoot("task_complete", 31, "turn-1", "turn-1")
+                + LifeRoot("task_started", 32, "turn-2", "turn-2") + CtxRoot("turn-2", "turn-2")
+                + Event(33, 90, 70, 10, 90, 70, 10));
+            await File.WriteAllTextAsync(Path.Combine(childRootDir, "late-child.jsonl"), Meta("child-s", "parent-s")
+                + CtxRoot("sub-1", "turn-1")
+                + Event(34, 90, 70, 10, 90, 70, 10));
+            var childRootSnap = await new LocalTokenUsageReader([childRootDir], Path.Combine(root, "child-root-cache.json")).RefreshAsync(CancellationToken.None);
+            Equal(100, childRootSnap.CurrentRun!.Tokens.TotalTokens, "late child usage from prior root_turn_id must be excluded from new run");
         }
         finally
         {
