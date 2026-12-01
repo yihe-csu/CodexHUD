@@ -1,0 +1,12 @@
+{
+  "offsetRight": 148,
+  "offsetTop": -6,
+  "theme": "auto",
+  "tokenView": "total",
+  "lang": "zh-CN",
+  "notifications": true,
+  "workMode": true,
+  "ecgMode": "cumulative",
+  "currencyCode": "auto",
+  "rateOverrides": {}
+}

@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.vbs text eol=crlf
+*.cmd text eol=crlf
+# Preserve vendored source hashes and exclude from GitHub language stats.
+vendor/** -text linguist-vendored

@@ -1,0 +1,17 @@
+{
+  "offsetRight": 148.0,
+  "offsetTop": -1.0,
+  "theme": "auto",
+  "tokenView": "total",
+  "lang": "en-US",
+  "notifications": true,
+  "proxy": "",
+  "exchangeRate": 0,
+  "pricing": {
+    "gemini": { "input": 1.25, "cache": 0.125, "output": 10.0 },
+    "flash":  { "input": 0.15, "cache": 0.015, "output": 0.6 },
+    "sonnet": { "input": 3.0,  "cache": 0.3,   "output": 15.0 },
+    "opus":   { "input": 15.0, "cache": 1.5,   "output": 75.0 },
+    "gpt":    { "input": 2.5,  "cache": 0.25,  "output": 10.0 }
+  }
+}

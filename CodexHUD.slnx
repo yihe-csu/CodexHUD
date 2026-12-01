@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CodexHUD.Core/CodexHUD.Core.csproj" />
+    <Project Path="src/CodexHUD.Host/CodexHUD.Host.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CodexHUD.Tests/CodexHUD.Tests.csproj" />
+  </Folder>
+</Solution>

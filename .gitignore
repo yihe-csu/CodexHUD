@@ -1,0 +1,33 @@
+# Build products and package output
+/app/
+/artifacts/
+**/bin/
+**/obj/
+/.cli-home/
+/local-state/
+*.zip
+*.log
+*.user
+*.suo
+.vs/
+.idea/
+
+# Private configuration and numeric activity caches
+overlay-config.json
+last-state.json
+token-cache.json
+provider-cache.json
+token-ledger.json
+local-token-ledger.json
+panel-state.json
+exchange-rates.json
+preferences.json
+auth.json
+.env
+.env.*
+*.pfx
+*.key
+
+# OS metadata
+Thumbs.db
+.DS_Store
