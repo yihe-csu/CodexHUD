@@ -245,6 +245,75 @@ internal static class TokenDashboardTests
                 + Event(34, 180, 140, 20, 180, 140, 20));
             var noRootSnap = await new LocalTokenUsageReader([noRootDir], Path.Combine(root, "no-root-cache.json")).RefreshAsync(CancellationToken.None);
             Equal(400, noRootSnap.CurrentRun!.Tokens.TotalTokens, "new turn without root_turn_id must use its own turn_id so matching child usage is included");
+
+            // Regression 8: full thread_settings snapshot omitting service_tier clears prior ultrafast to null (unknown/Standard $0.148)
+            var omitTierDir = Path.Combine(root, "omit-tier");
+            Directory.CreateDirectory(omitTierDir);
+            string SettingsNoTier(string threadId, string model) => JsonSerializer.Serialize(new
+            { type = "event_msg", payload = new { type = "thread_settings_applied", thread_id = threadId, thread_settings = new { model } } }) + "\n";
+            await File.WriteAllTextAsync(Path.Combine(omitTierDir, "omit.jsonl"), Meta("omit-s")
+                + SettingsFor("omit-s", "gpt-6.2-sol", "ultrafast")
+                + LifeRoot("task_started", 10, "o1", "o1")
+                + Event(11, 100_000, 80_000, 10_000, 100_000, 80_000, 10_000)
+                + LifeRoot("task_complete", 12, "o1", "o1")
+                + SettingsNoTier("omit-s", "gpt-6.2-sol")
+                + LifeRoot("task_started", 13, "o2", "o2")
+                + Event(14, 200_000, 160_000, 20_000, 100_000, 80_000, 10_000));
+            var omitSnap = await new LocalTokenUsageReader([omitTierDir], Path.Combine(root, "omit-cache.json")).RefreshAsync(CancellationToken.None);
+            var omitEvs = omitSnap.Usage.OrderBy(u => u.At).ToArray();
+            if (omitEvs.Length != 2 || omitEvs[0].ServiceTier != "ultrafast" || omitEvs[1].ServiceTier is not null)
+                throw new Exception($"Expected [ultrafast, null], got [{omitEvs[0].ServiceTier}, {omitEvs[1].ServiceTier}]");
+            var omitCost = UsageEstimates.Price([omitEvs[1]]);
+            if (omitCost.Usd != 0.148m || omitCost.UnknownTierTokens != 110_000)
+                throw new Exception($"Omitted tier must fall back to Standard ($0.148) and flag unknownTierTokens, got {omitCost.Usd}");
+
+            // Regression 9: full log + truncated copy overlapping at unchanged Total must stay 200 (not 300)
+            var zeroOverlapDir = Path.Combine(root, "zero-overlap");
+            Directory.CreateDirectory(zeroOverlapDir);
+            var z1 = Event(10, 90, 70, 10, 90, 70, 10);
+            var z2 = Event(11, 180, 140, 20, 90, 70, 10);
+            var z2Repeat = Event(12, 180, 140, 20, 90, 70, 10);
+            await File.WriteAllTextAsync(Path.Combine(zeroOverlapDir, "full.jsonl"), Meta("z-s") + z1 + z2 + z2Repeat);
+            await File.WriteAllTextAsync(Path.Combine(zeroOverlapDir, "trunc.jsonl"), Meta("z-s") + z2Repeat);
+            var zeroOverlapSnap = await new LocalTokenUsageReader([zeroOverlapDir], Path.Combine(root, "zero-overlap-cache.json")).RefreshAsync(CancellationToken.None);
+            Equal(200, zeroOverlapSnap.TotalTokens, "truncated copy starting at unchanged Total must not double-count");
+
+            // Regression 10: complementary archive where one copy misses the counter-reset event must stay 220 (not 170)
+            var missResetDir = Path.Combine(root, "miss-reset");
+            Directory.CreateDirectory(missResetDir);
+            var m1 = Event(20, 90, 70, 10, 90, 70, 10);     // total 100
+            var m2 = Event(21, 45, 35, 5, 45, 35, 5);       // reset -> total 50
+            var m3 = Event(22, 108, 84, 12, 63, 49, 7);     // total 120 (last 70; 120-100=20 < 70 proves hidden reset)
+            await File.WriteAllTextAsync(Path.Combine(missResetDir, "with-reset.jsonl"), Meta("mr-s") + m1 + m2 + m3);
+            await File.WriteAllTextAsync(Path.Combine(missResetDir, "no-reset.jsonl"), Meta("mr-s") + m1 + m3);
+            var missResetSnap = await new LocalTokenUsageReader([missResetDir], Path.Combine(root, "miss-reset-cache.json")).RefreshAsync(CancellationToken.None);
+            Equal(220, missResetSnap.TotalTokens, "copy missing counter-reset record must split when delta < last and reconcile to 220");
+
+            // Regression 11: late turn_context introducing root_turn_id backfills saved RunEvent (400, not 100)
+            var lateRootDir = Path.Combine(root, "late-root");
+            Directory.CreateDirectory(lateRootDir);
+            await File.WriteAllTextAsync(Path.Combine(lateRootDir, "main.jsonl"), Meta("lr-p")
+                + LifeNoRoot("task_started", 30, "t-late")
+                + CtxRoot("t-late", "root-late")
+                + Event(31, 90, 70, 10, 90, 70, 10));
+            await File.WriteAllTextAsync(Path.Combine(lateRootDir, "child.jsonl"), Meta("lr-c", "lr-p")
+                + CtxRoot("sub-late", "root-late")
+                + Event(32, 270, 210, 30, 270, 210, 30));
+            var lateRootSnap = await new LocalTokenUsageReader([lateRootDir], Path.Combine(root, "late-root-cache.json")).RefreshAsync(CancellationToken.None);
+            Equal(400, lateRootSnap.CurrentRun!.Tokens.TotalTokens, "late turn_context root_turn_id must backfill saved run so child usage matches");
+
+            // Regression 12: duplicate child event where only one copy has old root_turn_id must preserve RootTurnId (100, not 200)
+            var dupMetaDir = Path.Combine(root, "dup-meta");
+            Directory.CreateDirectory(dupMetaDir);
+            var lateOldChildEv = Event(35, 90, 70, 10, 90, 70, 10);
+            await File.WriteAllTextAsync(Path.Combine(dupMetaDir, "main.jsonl"), Meta("dm-p")
+                + LifeRoot("task_started", 30, "dm-1", "dm-1") + LifeRoot("task_complete", 31, "dm-1", "dm-1")
+                + LifeRoot("task_started", 32, "dm-2", "dm-2") + CtxRoot("dm-2", "dm-2")
+                + Event(33, 90, 70, 10, 90, 70, 10));
+            await File.WriteAllTextAsync(Path.Combine(dupMetaDir, "child-no-ctx.jsonl"), Meta("dm-c", "dm-p") + lateOldChildEv);
+            await File.WriteAllTextAsync(Path.Combine(dupMetaDir, "child-with-ctx.jsonl"), Meta("dm-c", "dm-p") + CtxRoot("dm-sub", "dm-1") + lateOldChildEv);
+            var dupMetaSnap = await new LocalTokenUsageReader([dupMetaDir], Path.Combine(root, "dup-meta-cache.json")).RefreshAsync(CancellationToken.None);
+            Equal(100, dupMetaSnap.CurrentRun!.Tokens.TotalTokens, "deduplication must preserve RootTurnId from whichever copy carries it");
         }
         finally
         {

@@ -9,7 +9,7 @@ namespace CodexHUD.Core;
 // Numeric-only append ledger: conversation text is neither retained nor cached.
 public sealed class LocalTokenUsageReader
 {
-    private const int CacheVersion = 6;
+    private const int CacheVersion = 7;
     private const int MaxLineBytes = 16 * 1024 * 1024;
     private readonly string[] _roots;
     private readonly string _cachePath;
@@ -183,17 +183,27 @@ public sealed class LocalTokenUsageReader
             if (kind.GetString() == "turn_context")
             {
                 var newTurnId = String(payload, "turn_id");
+                var payloadRootId = String(payload, "root_turn_id");
                 var turnChanged = newTurnId is not null && !string.Equals(newTurnId, entry.CurrentTurnId, StringComparison.Ordinal);
                 if (turnChanged)
                 {
                     ApplyPendingSettings(entry);
                     entry.CurrentTurnId = newTurnId;
-                    entry.CurrentRootTurnId = String(payload, "root_turn_id");
+                    entry.CurrentRootTurnId = payloadRootId;
                 }
                 else
                 {
                     entry.CurrentTurnId = newTurnId ?? entry.CurrentTurnId;
-                    entry.CurrentRootTurnId = String(payload, "root_turn_id") ?? entry.CurrentRootTurnId;
+                    entry.CurrentRootTurnId = payloadRootId ?? entry.CurrentRootTurnId;
+                }
+                if (payloadRootId is not null && entry.CurrentTurnId is not null)
+                {
+                    for (var i = 0; i < entry.Runs.Count; i++)
+                        if (string.Equals(entry.Runs[i].Id, entry.CurrentTurnId, StringComparison.Ordinal))
+                            entry.Runs[i] = entry.Runs[i] with { RootTurnId = payloadRootId };
+                    for (var i = 0; i < entry.Events.Count; i++)
+                        if (string.Equals(entry.Events[i].TurnId, entry.CurrentTurnId, StringComparison.Ordinal) && entry.Events[i].RootTurnId is null)
+                            entry.Events[i] = entry.Events[i] with { RootTurnId = payloadRootId };
                 }
                 entry.Model = String(payload, "model") ?? entry.Model;
                 entry.ServiceTier = String(payload, "service_tier") ?? String(payload, "speed") ?? entry.ServiceTier;
@@ -205,19 +215,21 @@ public sealed class LocalTokenUsageReader
                 if (targetThread is not null && !string.IsNullOrEmpty(entry.SessionId)
                     && !string.Equals(targetThread, entry.SessionId, StringComparison.Ordinal))
                     return;
-                var settings = payload.TryGetProperty("thread_settings", out var ts) && ts.ValueKind == JsonValueKind.Object ? ts : payload;
+                var isFullSettings = payload.TryGetProperty("thread_settings", out var ts) && ts.ValueKind == JsonValueKind.Object;
+                var settings = isFullSettings ? ts : payload;
                 var model = String(settings, "model");
                 var hasTier = settings.TryGetProperty("service_tier", out var tierProp) || settings.TryGetProperty("speed", out tierProp);
                 var tierVal = hasTier && tierProp.ValueKind == JsonValueKind.String ? tierProp.GetString() : null;
+                var updateTier = hasTier || isFullSettings;
                 if (entry.InTurn)
                 {
                     if (model is not null) entry.PendingModel = model;
-                    if (hasTier) { entry.PendingServiceTier = tierVal; entry.HasPendingServiceTier = true; }
+                    if (updateTier) { entry.PendingServiceTier = tierVal; entry.HasPendingServiceTier = true; }
                 }
                 else
                 {
                     if (model is not null) entry.Model = model;
-                    if (hasTier) entry.ServiceTier = tierVal;
+                    if (updateTier) entry.ServiceTier = tierVal;
                 }
                 return;
             }
@@ -317,9 +329,17 @@ public sealed class LocalTokenUsageReader
                     if (contributions.TryGetValue(entry.Key, out var old))
                     {
                         duplicates++;
-                        // Prefer a known, closer preceding snapshot from the same baseline to a carried-in baseline.
-                        if (candidate.PreviousAt is not null && (old.PreviousAt is null || candidate.PreviousAt > old.PreviousAt))
-                            contributions[entry.Key] = candidate;
+                        // Prefer a known, closer preceding snapshot from the same baseline while preserving metadata from either copy.
+                        var winner = candidate.PreviousAt is not null && (old.PreviousAt is null || candidate.PreviousAt > old.PreviousAt)
+                            ? candidate : old;
+                        var other = ReferenceEquals(winner, candidate) ? old : candidate;
+                        contributions[entry.Key] = winner with
+                        {
+                            Model = winner.Model ?? other.Model,
+                            TurnId = winner.TurnId ?? other.TurnId,
+                            ServiceTier = winner.ServiceTier ?? other.ServiceTier,
+                            RootTurnId = winner.RootTurnId ?? other.RootTurnId
+                        };
                     }
                     else contributions[entry.Key] = candidate;
                 }
@@ -350,13 +370,30 @@ public sealed class LocalTokenUsageReader
         if (entry.HasPendingServiceTier) { entry.ServiceTier = entry.PendingServiceTier; entry.PendingServiceTier = null; entry.HasPendingServiceTier = false; }
     }
 
+    private static UsageEvent MergeUsageEvents(IEnumerable<UsageEvent> group)
+    {
+        UsageEvent? first = null;
+        TokenBreakdown? last = null;
+        string? model = null, turnId = null, serviceTier = null, rootTurnId = null;
+        foreach (var e in group)
+        {
+            first ??= e;
+            last ??= e.Last;
+            model ??= e.Model;
+            turnId ??= e.TurnId;
+            serviceTier ??= e.ServiceTier;
+            rootTurnId ??= e.RootTurnId;
+        }
+        return first! with { Last = last, Model = model, TurnId = turnId, ServiceTier = serviceTier, RootTurnId = rootTurnId };
+    }
+
     private static List<List<UsageEvent>> BuildBaselineClusters(IEnumerable<FileLedger> files)
     {
         var clusters = new List<(HashSet<string> Keys, List<UsageEvent> Events)>();
         foreach (var file in files)
         {
             var ordered = file.Events.GroupBy(e => e.Key)
-                .Select(g => g.OrderByDescending(e => e.Last is not null).First())
+                .Select(MergeUsageEvents)
                 .OrderBy(e => e.At).ToList();
             foreach (var segment in SplitMonotonicSegments(ordered))
                 clusters.Add((new HashSet<string>(segment.Select(e => e.Key), StringComparer.Ordinal), segment));
@@ -369,12 +406,15 @@ public sealed class LocalTokenUsageReader
             {
                 for (var j = i + 1; j < clusters.Count; j++)
                 {
-                    if (!clusters[j].Events.Any(e => clusters[i].Keys.Contains(e.Key))) continue;
+                    var sharesKey = clusters[j].Events.Any(e => clusters[i].Keys.Contains(e.Key));
+                    var headRepeat = !sharesKey && (IsTruncatedHeadRepeat(clusters[i].Events, clusters[j].Events)
+                        || IsTruncatedHeadRepeat(clusters[j].Events, clusters[i].Events));
+                    if (!sharesKey && !headRepeat) continue;
                     var candidate = clusters[i].Events.Concat(clusters[j].Events)
                         .GroupBy(e => e.Key)
-                        .Select(g => g.OrderByDescending(e => e.Last is not null).First())
+                        .Select(MergeUsageEvents)
                         .OrderBy(e => e.At).ToList();
-                    if (!IsCompatibleSingleStream(candidate)) continue;
+                    if (!IsCompatibleSingleStream(candidate, allowZeroDeltaAtTotal: headRepeat)) continue;
                     foreach (var e in clusters[j].Events) clusters[i].Keys.Add(e.Key);
                     clusters[i] = (clusters[i].Keys, candidate);
                     clusters.RemoveAt(j);
@@ -386,6 +426,13 @@ public sealed class LocalTokenUsageReader
         return clusters.Select(c => c.Events).ToList();
     }
 
+    private static bool IsTruncatedHeadRepeat(List<UsageEvent> anchor, List<UsageEvent> tail)
+    {
+        if (anchor.Count == 0 || tail.Count == 0) return false;
+        var head = tail[0];
+        return anchor.Any(a => a.Total == head.Total && a.At <= head.At);
+    }
+
     private static List<List<UsageEvent>> SplitMonotonicSegments(List<UsageEvent> ordered)
     {
         var segments = new List<List<UsageEvent>>();
@@ -393,7 +440,14 @@ public sealed class LocalTokenUsageReader
         UsageEvent? prev = null;
         foreach (var e in ordered)
         {
-            if (current is null || (prev is not null && prev.Total != e.Total && !e.Total.Subtract(prev.Total).IsValid))
+            var split = false;
+            if (prev is not null && prev.Total != e.Total)
+            {
+                var delta = e.Total.Subtract(prev.Total);
+                if (!delta.IsValid || (e.Last is { IsValid: true } last && !delta.Subtract(last).IsValid))
+                    split = true;
+            }
+            if (current is null || split)
             {
                 current = [];
                 segments.Add(current);
@@ -404,12 +458,17 @@ public sealed class LocalTokenUsageReader
         return segments;
     }
 
-    private static bool IsCompatibleSingleStream(List<UsageEvent> ordered)
+    private static bool IsCompatibleSingleStream(List<UsageEvent> ordered, bool allowZeroDeltaAtTotal = false)
     {
         for (var i = 1; i < ordered.Count; i++)
         {
             var delta = ordered[i].Total.Subtract(ordered[i - 1].Total);
-            if (!delta.IsValid || delta.TotalTokens <= 0) return false;
+            if (!delta.IsValid) return false;
+            if (delta.TotalTokens == 0)
+            {
+                if (!allowZeroDeltaAtTotal) return false;
+                continue;
+            }
             if (ordered[i].Last is { IsValid: true } last && !delta.Subtract(last).IsValid) return false;
         }
         return true;
