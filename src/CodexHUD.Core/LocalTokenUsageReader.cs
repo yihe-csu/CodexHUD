@@ -9,7 +9,7 @@ namespace CodexHUD.Core;
 // Numeric-only append ledger: conversation text is neither retained nor cached.
 public sealed class LocalTokenUsageReader
 {
-    private const int CacheVersion = 5;
+    private const int CacheVersion = 6;
     private const int MaxLineBytes = 16 * 1024 * 1024;
     private readonly string[] _roots;
     private readonly string _cachePath;
@@ -182,31 +182,78 @@ public sealed class LocalTokenUsageReader
             }
             if (kind.GetString() == "turn_context")
             {
+                var newTurnId = String(payload, "turn_id");
+                var turnChanged = newTurnId is not null && !string.Equals(newTurnId, entry.CurrentTurnId, StringComparison.Ordinal);
+                if (turnChanged)
+                {
+                    ApplyPendingSettings(entry);
+                    entry.CurrentTurnId = newTurnId;
+                    entry.CurrentRootTurnId = String(payload, "root_turn_id");
+                }
+                else
+                {
+                    entry.CurrentTurnId = newTurnId ?? entry.CurrentTurnId;
+                    entry.CurrentRootTurnId = String(payload, "root_turn_id") ?? entry.CurrentRootTurnId;
+                }
                 entry.Model = String(payload, "model") ?? entry.Model;
                 entry.ServiceTier = String(payload, "service_tier") ?? String(payload, "speed") ?? entry.ServiceTier;
-                entry.CurrentTurnId = String(payload, "turn_id") ?? entry.CurrentTurnId;
-                entry.CurrentRootTurnId = String(payload, "root_turn_id") ?? entry.CurrentRootTurnId;
                 return;
             }
             if (kind.GetString() == "event_msg" && String(payload, "type") == "thread_settings_applied")
             {
+                var targetThread = String(payload, "thread_id");
+                if (targetThread is not null && !string.IsNullOrEmpty(entry.SessionId)
+                    && !string.Equals(targetThread, entry.SessionId, StringComparison.Ordinal))
+                    return;
                 var settings = payload.TryGetProperty("thread_settings", out var ts) && ts.ValueKind == JsonValueKind.Object ? ts : payload;
-                entry.Model = String(settings, "model") ?? entry.Model;
-                var tier = String(settings, "service_tier") ?? String(settings, "speed");
-                if (tier is not null) entry.ServiceTier = tier;
+                var model = String(settings, "model");
+                var hasTier = settings.TryGetProperty("service_tier", out var tierProp) || settings.TryGetProperty("speed", out tierProp);
+                var tierVal = hasTier && tierProp.ValueKind == JsonValueKind.String ? tierProp.GetString() : null;
+                if (entry.InTurn)
+                {
+                    if (model is not null) entry.PendingModel = model;
+                    if (hasTier) { entry.PendingServiceTier = tierVal; entry.HasPendingServiceTier = true; }
+                }
+                else
+                {
+                    if (model is not null) entry.Model = model;
+                    if (hasTier) entry.ServiceTier = tierVal;
+                }
                 return;
             }
             if (kind.GetString() == "event_msg" && String(payload, "type") is "task_started" or "task_complete" or "turn_aborted")
             {
                 if (Timestamp(root, "timestamp") is { } time)
                 {
-                    var turnId = String(payload, "turn_id") ?? entry.CurrentTurnId;
-                    var rootTurnId = String(payload, "root_turn_id") ?? entry.CurrentRootTurnId;
-                    if (rootTurnId is not null) entry.CurrentRootTurnId = rootTurnId;
-                    if (turnId is not null)
+                    var eventKind = String(payload, "type")!;
+                    var payloadTurnId = String(payload, "turn_id");
+                    var payloadRootId = String(payload, "root_turn_id");
+                    if (eventKind == "task_started")
                     {
-                        entry.CurrentTurnId = turnId;
-                        entry.Runs.Add(new RunEvent(turnId, String(payload, "type")!, time, rootTurnId ?? turnId));
+                        var isNewTurn = payloadTurnId is not null && !string.Equals(payloadTurnId, entry.CurrentTurnId, StringComparison.Ordinal);
+                        ApplyPendingSettings(entry);
+                        entry.InTurn = true;
+                        var turnId = payloadTurnId ?? entry.CurrentTurnId;
+                        if (isNewTurn) entry.CurrentRootTurnId = payloadRootId;
+                        else if (payloadRootId is not null) entry.CurrentRootTurnId = payloadRootId;
+                        if (turnId is not null)
+                        {
+                            entry.CurrentTurnId = turnId;
+                            entry.Runs.Add(new RunEvent(turnId, eventKind, time, entry.CurrentRootTurnId ?? turnId));
+                        }
+                    }
+                    else
+                    {
+                        var turnId = payloadTurnId ?? entry.CurrentTurnId;
+                        var runRoot = payloadRootId ?? (string.Equals(turnId, entry.CurrentTurnId, StringComparison.Ordinal) ? entry.CurrentRootTurnId : null);
+                        if (turnId is not null)
+                        {
+                            entry.CurrentTurnId = turnId;
+                            entry.Runs.Add(new RunEvent(turnId, eventKind, time, runRoot ?? turnId));
+                        }
+                        entry.InTurn = false;
+                        entry.CurrentRootTurnId = null;
+                        ApplyPendingSettings(entry);
                     }
                 }
                 return;
@@ -297,42 +344,73 @@ public sealed class LocalTokenUsageReader
         };
     }
 
+    private static void ApplyPendingSettings(FileLedger entry)
+    {
+        if (entry.PendingModel is not null) { entry.Model = entry.PendingModel; entry.PendingModel = null; }
+        if (entry.HasPendingServiceTier) { entry.ServiceTier = entry.PendingServiceTier; entry.PendingServiceTier = null; entry.HasPendingServiceTier = false; }
+    }
+
     private static List<List<UsageEvent>> BuildBaselineClusters(IEnumerable<FileLedger> files)
     {
         var clusters = new List<(HashSet<string> Keys, List<UsageEvent> Events)>();
         foreach (var file in files)
         {
-            var fileEvents = file.Events.GroupBy(e => e.Key)
+            var ordered = file.Events.GroupBy(e => e.Key)
                 .Select(g => g.OrderByDescending(e => e.Last is not null).First())
                 .OrderBy(e => e.At).ToList();
-            if (fileEvents.Count == 0) continue;
-            var mergedIntoExisting = false;
-            for (var i = 0; i < clusters.Count; i++)
-            {
-                var (keys, existing) = clusters[i];
-                if (!fileEvents.Any(e => keys.Contains(e.Key))) continue;
-                var candidate = existing.Concat(fileEvents)
-                    .GroupBy(e => e.Key)
-                    .Select(g => g.OrderByDescending(e => e.Last is not null).First())
-                    .OrderBy(e => e.At).ToList();
-                if (!IsMonotonicTotal(candidate)) continue;
-                foreach (var e in fileEvents) keys.Add(e.Key);
-                clusters[i] = (keys, candidate);
-                mergedIntoExisting = true;
-                break;
-            }
-            if (!mergedIntoExisting)
-                clusters.Add((new HashSet<string>(fileEvents.Select(e => e.Key), StringComparer.Ordinal), fileEvents));
+            foreach (var segment in SplitMonotonicSegments(ordered))
+                clusters.Add((new HashSet<string>(segment.Select(e => e.Key), StringComparer.Ordinal), segment));
         }
+        bool merged;
+        do
+        {
+            merged = false;
+            for (var i = 0; i < clusters.Count && !merged; i++)
+            {
+                for (var j = i + 1; j < clusters.Count; j++)
+                {
+                    if (!clusters[j].Events.Any(e => clusters[i].Keys.Contains(e.Key))) continue;
+                    var candidate = clusters[i].Events.Concat(clusters[j].Events)
+                        .GroupBy(e => e.Key)
+                        .Select(g => g.OrderByDescending(e => e.Last is not null).First())
+                        .OrderBy(e => e.At).ToList();
+                    if (!IsCompatibleSingleStream(candidate)) continue;
+                    foreach (var e in clusters[j].Events) clusters[i].Keys.Add(e.Key);
+                    clusters[i] = (clusters[i].Keys, candidate);
+                    clusters.RemoveAt(j);
+                    merged = true;
+                    break;
+                }
+            }
+        } while (merged);
         return clusters.Select(c => c.Events).ToList();
     }
 
-    private static bool IsMonotonicTotal(List<UsageEvent> ordered)
+    private static List<List<UsageEvent>> SplitMonotonicSegments(List<UsageEvent> ordered)
+    {
+        var segments = new List<List<UsageEvent>>();
+        List<UsageEvent>? current = null;
+        UsageEvent? prev = null;
+        foreach (var e in ordered)
+        {
+            if (current is null || (prev is not null && prev.Total != e.Total && !e.Total.Subtract(prev.Total).IsValid))
+            {
+                current = [];
+                segments.Add(current);
+            }
+            current.Add(e);
+            prev = e;
+        }
+        return segments;
+    }
+
+    private static bool IsCompatibleSingleStream(List<UsageEvent> ordered)
     {
         for (var i = 1; i < ordered.Count; i++)
         {
-            if (ordered[i].Total == ordered[i - 1].Total) continue;
-            if (!ordered[i].Total.Subtract(ordered[i - 1].Total).IsValid) return false;
+            var delta = ordered[i].Total.Subtract(ordered[i - 1].Total);
+            if (!delta.IsValid || delta.TotalTokens <= 0) return false;
+            if (ordered[i].Last is { IsValid: true } last && !delta.Subtract(last).IsValid) return false;
         }
         return true;
     }
@@ -440,6 +518,10 @@ public sealed class LocalTokenUsageReader
         public List<UsageEvent> Events { get; set; } = [];
         public string? CurrentTurnId { get; set; }
         public string? CurrentRootTurnId { get; set; }
+        public bool InTurn { get; set; }
+        public string? PendingModel { get; set; }
+        public string? PendingServiceTier { get; set; }
+        public bool HasPendingServiceTier { get; set; }
         public List<RunEvent> Runs { get; set; } = [];
     }
     public sealed record UsageEvent(string Key, TokenBreakdown Total, TokenBreakdown? Last, DateTimeOffset At, string? Model,

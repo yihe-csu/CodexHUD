@@ -184,6 +184,67 @@ internal static class TokenDashboardTests
                 + Event(34, 90, 70, 10, 90, 70, 10));
             var childRootSnap = await new LocalTokenUsageReader([childRootDir], Path.Combine(root, "child-root-cache.json")).RefreshAsync(CancellationToken.None);
             Equal(100, childRootSnap.CurrentRun!.Tokens.TotalTokens, "late child usage from prior root_turn_id must be excluded from new run");
+
+            // Regression 4: mid-turn thread_settings_applied defers until next turn, and foreign thread_id is ignored
+            var midTurnDir = Path.Combine(root, "mid-turn-tier");
+            Directory.CreateDirectory(midTurnDir);
+            string SettingsFor(string? threadId, string model, string tier) => JsonSerializer.Serialize(new
+            { type = "event_msg", payload = new { type = "thread_settings_applied", thread_id = threadId, thread_settings = new { model, service_tier = tier } } }) + "\n";
+            await File.WriteAllTextAsync(Path.Combine(midTurnDir, "mid.jsonl"), Meta("sess-1")
+                + SettingsFor("sess-1", "gpt-6.2-sol", "ultrafast")
+                + LifeRoot("task_started", 10, "t1", "t1")
+                + Event(11, 100_000, 80_000, 10_000, 100_000, 80_000, 10_000)
+                + SettingsFor("sess-1", "gpt-6.2-sol", "default")
+                + Event(12, 200_000, 160_000, 20_000, 100_000, 80_000, 10_000)
+                + LifeRoot("task_complete", 13, "t1", "t1")
+                + SettingsFor("other-sess", "gpt-6.2-sol", "ultrafast")
+                + LifeRoot("task_started", 14, "t2", "t2")
+                + Event(15, 300_000, 240_000, 30_000, 100_000, 80_000, 10_000));
+            var midSnap = await new LocalTokenUsageReader([midTurnDir], Path.Combine(root, "mid-cache.json")).RefreshAsync(CancellationToken.None);
+            var midEvs = midSnap.Usage.OrderBy(u => u.At).ToArray();
+            if (midEvs.Length != 3 || midEvs[0].ServiceTier != "ultrafast" || midEvs[1].ServiceTier != "ultrafast" || midEvs[2].ServiceTier != "default")
+                throw new Exception($"Expected [ultrafast, ultrafast, default], got [{string.Join(", ", midEvs.Select(e => e.ServiceTier))}]");
+
+            // Regression 5: forked logs sharing history must NOT be merged (600, not 400)
+            var forkDir = Path.Combine(root, "fork-branch");
+            Directory.CreateDirectory(forkDir);
+            var f1 = Event(10, 90, 70, 10, 90, 70, 10);
+            var f2 = Event(11, 180, 140, 20, 90, 70, 10);
+            var fa3 = Event(12, 270, 210, 30, 90, 70, 10);
+            var fb3 = Event(13, 270, 210, 30, 90, 70, 10);
+            var fa4 = Event(14, 360, 280, 40, 90, 70, 10);
+            var fb4 = Event(15, 360, 280, 40, 90, 70, 10);
+            await File.WriteAllTextAsync(Path.Combine(forkDir, "branch-a.jsonl"), Meta("forked") + f1 + f2 + fa3 + fa4);
+            await File.WriteAllTextAsync(Path.Combine(forkDir, "branch-b.jsonl"), Meta("forked") + f1 + f2 + fb3 + fb4);
+            var forkSnap = await new LocalTokenUsageReader([forkDir], Path.Combine(root, "fork-cache.json")).RefreshAsync(CancellationToken.None);
+            Equal(600, forkSnap.TotalTokens, "forked branches sharing history must not drop parallel branch usage");
+
+            // Regression 6: complementary archives containing a counter reset must reconcile to 320 (not 420)
+            var resetDir = Path.Combine(root, "reset-comp");
+            Directory.CreateDirectory(resetDir);
+            var r1 = Event(20, 90, 70, 10, 90, 70, 10);     // total 100
+            var r2 = Event(21, 180, 140, 20, 90, 70, 10);   // total 200
+            var r3 = Event(22, 45, 35, 5, 45, 35, 5);       // reset -> total 50
+            var r4 = Event(23, 108, 84, 12, 63, 49, 7);     // total 120 (delta 70)
+            await File.WriteAllTextAsync(Path.Combine(resetDir, "reset-a.jsonl"), Meta("reset-s") + r1 + r3 + r4);
+            await File.WriteAllTextAsync(Path.Combine(resetDir, "reset-b.jsonl"), Meta("reset-s") + r1 + r2 + r4);
+            var resetSnap = await new LocalTokenUsageReader([resetDir], Path.Combine(root, "reset-cache.json")).RefreshAsync(CancellationToken.None);
+            Equal(320, resetSnap.TotalTokens, "complementary archives across a counter reset must reconcile each monotonic epoch");
+
+            // Regression 7: new turn missing root_turn_id must not inherit stale prior root_turn_id (400, not 200)
+            var noRootDir = Path.Combine(root, "no-root-turn");
+            Directory.CreateDirectory(noRootDir);
+            string LifeNoRoot(string kind, int sec, string turnId) => JsonSerializer.Serialize(new
+            { timestamp = $"2026-12-01T00:00:{sec:00}Z", type = "event_msg", payload = new { type = kind, turn_id = turnId } }) + "\n";
+            await File.WriteAllTextAsync(Path.Combine(noRootDir, "main.jsonl"), Meta("p-nr")
+                + LifeRoot("task_started", 30, "turn-1", "turn-1") + LifeRoot("task_complete", 31, "turn-1", "turn-1")
+                + LifeNoRoot("task_started", 32, "turn-2")
+                + Event(33, 180, 140, 20, 180, 140, 20));
+            await File.WriteAllTextAsync(Path.Combine(noRootDir, "child.jsonl"), Meta("c-nr", "p-nr")
+                + CtxRoot("sub-2", "turn-2")
+                + Event(34, 180, 140, 20, 180, 140, 20));
+            var noRootSnap = await new LocalTokenUsageReader([noRootDir], Path.Combine(root, "no-root-cache.json")).RefreshAsync(CancellationToken.None);
+            Equal(400, noRootSnap.CurrentRun!.Tokens.TotalTokens, "new turn without root_turn_id must use its own turn_id so matching child usage is included");
         }
         finally
         {
