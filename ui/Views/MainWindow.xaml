@@ -643,7 +643,7 @@
             </Border>
         </Popup>
 
-        <Border x:Name="MainPill" Width="360" Height="32"
+        <Border x:Name="MainPill" MinWidth="360" Height="32"
                 CornerRadius="10"
                 BorderThickness="1"
                 BorderBrush="#D8E0E8"
