@@ -9,9 +9,10 @@
 
 [English](README.md) | **简体中文**
 
+![Version](https://img.shields.io/badge/Version-v1.1.0-6366F1?style=flat-square)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows)
 ![.NET](https://img.shields.io/badge/.NET-C%23%20%2B%20WPF-512BD4?style=flat-square&logo=dotnet)
-![Live Run HUD](https://img.shields.io/badge/Live%20Run-Ultra%20Stardust%20%2B%20ECG-8B5CF6?style=flat-square)
+![Live Run HUD](https://img.shields.io/badge/Live%20Run-8%20Skins%20%2B%20ECG-8B5CF6?style=flat-square)
 ![i18n](https://img.shields.io/badge/Locales-6%20Languages%20%26%20Live%20FX-0EA5E9?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-64748B?style=flat-square)
 
@@ -46,7 +47,8 @@
 | :--- | :--- |
 | **零侵入原生标题栏吸附** | 通过原生 Win32 窗口归属（`GWL_HWNDPARENT` + `WS_EX_NOACTIVATE`）贴合 Codex 标题栏，绝不篡改 Codex 安装包，绝不抢占输入焦点。 |
 | **官方本地 Codex RPC + 数值账本** | 调用官方公开的本地 Codex app-server 只读接口获取实时 `5h` / `周` 额度，并结合本地数值日志核对账号构成、缓存命中率与 API 等效费用估算。 |
-| **Ultra 紫光星尘运行态** | 任务运行期间弹性变形为蓝紫电光玻璃胶囊，内置 `1px` 镜面高光与 18 颗左右羽化微拖尾星尘粒子，配合平滑跳动的实时 Token 与费用计数。 |
+| **8 款工作模式皮肤（6 经典 + 2 动态）** | 右键 `0ms` 实时切换：**Ultra 紫光星尘**、**北极极光**、**极简液态玻璃**、**赛博示波器**、**熔岩超频**、**深海声呐**，以及两套数据驱动动态主题：**成本温度自适应**（按本轮花费自动从极光 → Ultra 紫 → 熔岩升温）与**曲速引擎**（Token 爆发时星尘拉长成曲速光轨并 3.2x 加速）。 |
+| **默认面板 · 额度气压计** | 默认待机态专属氛围反馈（可开关）：5h 剩余 `>50%` 保持纯净玉白/曜石，`20%–50%` 泛起暖琥珀微光描边，`≤20%` 切换绯红预警光晕，余光即可感知余量。 |
 | **20fps 可点击双波形引擎** | 点击波形框随时在 **累计爬升曲线（Climb）** 与 **QRS 心电脉冲（ECG）** 间切换，左上角短暂浮现模式提示角标。 |
 | **自动弹出结算小票** | 多步任务（`≥ 2` 步）完成后自动弹出半透明结算小票（`5s` 预览 + `BackEase` 微反弹），展示冻结波形、峰值消耗与缓存省钱，悬停时 15s 倒计时条切为 **`0.2x` 慢放**。 |
 | **实时汇率 + 独立币种 & 6 语言** | 支持简体中文、繁體中文、English (US/EU)、日本語、한국어 实时切换；货币可独立于界面语言自由指定，接入 **ExchangeRate-API** 每日缓存汇率（带离线兜底与手动覆盖）。 |
@@ -192,6 +194,8 @@ flowchart LR
   "lang": "zh-CN",
   "notifications": true,
   "workMode": true,
+  "workTheme": "ultra",
+  "quotaPressure": true,
   "ecgMode": "cumulative",
   "currencyCode": "auto",
   "rateOverrides": {}
@@ -221,6 +225,31 @@ Token 费用按 `src/CodexHUD.Core/Pricing/openai-api-prices.json` 分别核算�
 <summary><b>如何彻底卸载 CodexHUD？</b></summary>
 
 执行 `.\Manage-Hud.ps1 -Action Uninstall`（自动停止进程并移除当前用户计划任务），随后直接删除 `CodexHUD` 目录即可，零注册表及宿主残留。
+</details>
+
+---
+
+## 版本演进
+
+<details open>
+<summary><b>v1.1.0 — 8 套工作模式皮肤、默认面板额度气压计与计费精度全面重构（当前版本）</b></summary>
+
+- **8 套工作模式外观皮肤**（右键 `工作模式外观 ▸` 支持运行态 `0ms` 实时预览、6 语言本地化，配置保存于 `workTheme`）：
+  - **2 套智能动态主题**：**成本温度自适应**（`<$0.15` 北极极光 → `$0.15–$0.70` Ultra 紫光 → `≥$0.70` 熔岩超频）与 **曲速引擎**（每逢 Token 步进脉冲星尘拉长并 3.2x 加速疾驰）。
+  - **6 套经典皮肤**：**Ultra 紫光星尘**、**北极极光**、**极简液态玻璃**、**赛博示波器**、**熔岩超频**、**深海声呐**。
+- **默认面板 · 额度气压计**（右键可自由开关，配置 `quotaPressure`）：在默认待机态按 5h 剩余额度柔和呈现纯净 / 暖琥珀（`20%–50%`）/ 绯红（`≤20%`）微光边框与阴影。
+- **界面布局修复**：将 `MainPill` 由固定 `Width="360"` 改为自适应 `MinWidth="360"`，彻底解决运行态长数字遮挡右侧 `5h` 剩余量的问题。
+- **计费与日志归属精度重构**：
+  - 单调段基线聚类（`SplitMonotonicSegments` + `IsCompatibleSingleStream`），彻底根除跨基线交错虚增、分叉日志吞数、隐藏重置错算与零增量尾段重复计数。
+  - 统一 `MatchesRun` 本轮筛选口径并支持晚到 `turn_context` `root_turn_id` 回填与去重元数据合并，保证本轮 Token 与金额 100% 同源、旧轮子任务不串入新一轮。
+  - 完整解析 `thread_settings_applied`（`thread_id` 隔离、运行中切档延迟到下轮生效、省略档位自动清空），显式提示「速度未知，按 Standard 估算」，并内置 `2027-03-01 PST` 起 Ultrafast `3x → 6x` 自动切换规则。
+</details>
+
+<details>
+<summary><b>v1.0.0 — 首次公开发布</b></summary>
+
+- 原生 Win32 标题栏吸附（`GWL_HWNDPARENT` + `WS_EX_NOACTIVATE`），采用 C# `.NET` 核心（`CodexHUD.Core` + `CodexHUD.Host`）与适配自 GravityHUD 的 WPF 交互壳。
+- 支持本地 Codex app-server RPC 实时 `5h` / `周` 额度、本地数值日志账本核对、OpenAI API 单价目录、ExchangeRate-API 实时汇率、Ultra 紫光星尘运行态、可点击双波形、结算小票与 6 语言本地化。
 </details>
 
 ---

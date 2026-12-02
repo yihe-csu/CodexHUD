@@ -1,3 +1,3 @@
-Owner-supplied GravityHUD source, imported 2026-12-01.
-overlay.ps1 SHA256: C77F3B88F6FDB5619C9421054ABFA4643722568458A83D437754E284DB838B71
+Owner-supplied GravityHUD v1.3.0 source, imported 2026-12-02.
+overlay.ps1 SHA256: 9F14C85F4D1D4BBC36F4A1B60A1EB49262E896A2972F3DED242551353EC39117
 MIT license retained; personal settings, logs, Git metadata and credentials excluded.

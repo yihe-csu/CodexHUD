@@ -136,6 +136,7 @@ $script:ValidLangs = @("zh-CN", "zh-TW", "en-US", "en-EU", "ja-JP", "ko-KR")
 # Load or initialize config (offsets in DIPs relative to Antigravity top-right + theme + lang)
 $defaultOffsetRight = 148.0
 $defaultOffsetTop = -1.0
+$script:ValidWorkThemes = @("heat", "warp", "ultra", "aurora", "glass", "matrix", "solar", "ocean")
 $cfg = @{
     offsetRight   = $defaultOffsetRight
     offsetTop     = $defaultOffsetTop
@@ -145,6 +146,8 @@ $cfg = @{
     exchangeRate  = 0.0
     notifications = $true
     workMode      = $true
+    workTheme     = "ultra"
+    quotaPressure = $true
     ecgMode       = "cumulative"
     proxy         = ""
     pricing       = $null
@@ -160,6 +163,8 @@ if (Test-Path $configPath) {
         if ($null -ne $loaded.exchangeRate -and [double]$loaded.exchangeRate -gt 0) { $cfg.exchangeRate = [double]$loaded.exchangeRate }
         if ($null -ne $loaded.notifications) { $cfg.notifications = [bool]$loaded.notifications }
         if ($null -ne $loaded.workMode) { $cfg.workMode = [bool]$loaded.workMode }
+        if ($loaded.workTheme -in $script:ValidWorkThemes) { $cfg.workTheme = [string]$loaded.workTheme }
+        if ($null -ne $loaded.quotaPressure) { $cfg.quotaPressure = [bool]$loaded.quotaPressure }
         if ($loaded.ecgMode -in @("cumulative", "pulse")) { $cfg.ecgMode = [string]$loaded.ecgMode }
         if ($null -ne $loaded.proxy) { $cfg.proxy = [string]$loaded.proxy }
         if ($null -ne $loaded.pricing) { $cfg.pricing = $loaded.pricing }
@@ -176,6 +181,8 @@ function Save-OverlayConfig {
             lang          = $cfg.lang
             notifications = [bool]$cfg.notifications
             workMode      = [bool]$cfg.workMode
+            workTheme     = $cfg.workTheme
+            quotaPressure = [bool]$cfg.quotaPressure
             ecgMode       = $cfg.ecgMode
         }
         if ($cfg.exchangeRate -gt 0) { $outCfg.exchangeRate = $cfg.exchangeRate }
@@ -483,6 +490,18 @@ function Get-L {
             </MenuItem>
             <Separator />
             <MenuItem x:Name="MenuWorkMode" Header="工作模式" IsCheckable="True" />
+            <MenuItem x:Name="MenuWorkTheme" Header="工作模式外观">
+                <MenuItem x:Name="WtHeat" Header="成本温度自适应" IsCheckable="True" />
+                <MenuItem x:Name="WtWarp" Header="曲速引擎" IsCheckable="True" />
+                <Separator />
+                <MenuItem x:Name="WtUltra" Header="Ultra 紫光星尘" IsCheckable="True" />
+                <MenuItem x:Name="WtAurora" Header="北极极光" IsCheckable="True" />
+                <MenuItem x:Name="WtGlass" Header="极简液态玻璃" IsCheckable="True" />
+                <MenuItem x:Name="WtMatrix" Header="赛博示波器" IsCheckable="True" />
+                <MenuItem x:Name="WtSolar" Header="熔岩超频" IsCheckable="True" />
+                <MenuItem x:Name="WtOcean" Header="深海声呐" IsCheckable="True" />
+            </MenuItem>
+            <MenuItem x:Name="MenuQuotaPressure" Header="默认面板 · 额度气压计" IsCheckable="True" />
             <MenuItem x:Name="MenuNotify" Header="额度提醒" IsCheckable="True" />
             <MenuItem x:Name="MenuStartup" Header="开机自动启动" IsCheckable="True" />
             <MenuItem x:Name="MenuResetPos" Header="还原默认位置" />
@@ -1344,8 +1363,20 @@ $themeMenuMap   = @{
     "light" = $window.FindName("ThemeLight")
     "dark"  = $window.FindName("ThemeDark")
 }
-$menuWorkMode   = $window.FindName("MenuWorkMode")
-$menuNotify     = $window.FindName("MenuNotify")
+$menuWorkMode      = $window.FindName("MenuWorkMode")
+$menuWorkTheme     = $window.FindName("MenuWorkTheme")
+$workThemeMenuMap  = @{
+    "heat"   = $window.FindName("WtHeat")
+    "warp"   = $window.FindName("WtWarp")
+    "ultra"  = $window.FindName("WtUltra")
+    "aurora" = $window.FindName("WtAurora")
+    "glass"  = $window.FindName("WtGlass")
+    "matrix" = $window.FindName("WtMatrix")
+    "solar"  = $window.FindName("WtSolar")
+    "ocean"  = $window.FindName("WtOcean")
+}
+$menuQuotaPressure = $window.FindName("MenuQuotaPressure")
+$menuNotify        = $window.FindName("MenuNotify")
 $menuStartup    = $window.FindName("MenuStartup")
 $menuResetPos   = $window.FindName("MenuResetPos")
 $menuExit       = $window.FindName("MenuExit")
@@ -2059,6 +2090,7 @@ function Check-QuotaAlerts($fh) {
         Show-QuotaNotification $l.alertFullTitle $l.alertFullBody "Info"
     }
     $script:lastFiveHourPct = $pct
+    if ($script:workPhase -eq "idle") { Apply-QuotaPressure }
 }
 
 function Sync-ViewMenuChecks {
@@ -2085,6 +2117,22 @@ function Apply-Language([string]$langCode) {
     $themeMenuMap["light"].Header = $l.mThemeLight
     $themeMenuMap["dark"].Header  = $l.mThemeDark
     $menuWorkMode.Header  = $l.mWorkMode
+    $wtLabels = @{
+        "zh-CN" = @{ m="工作模式外观"; heat="成本温度自适应"; warp="曲速引擎"; ultra="Ultra 紫光星尘"; aurora="北极极光"; glass="极简液态玻璃"; matrix="赛博示波器"; solar="熔岩超频"; ocean="深海声呐"; qp="默认面板 · 额度气压计" }
+        "zh-TW" = @{ m="工作模式外觀"; heat="成本溫度自適應"; warp="曲速引擎"; ultra="Ultra 紫光星塵"; aurora="北極極光"; glass="極簡液態玻璃"; matrix="賽博示波器"; solar="熔岩超頻"; ocean="深海聲吶"; qp="預設面板 · 額度氣壓計" }
+        "en-US" = @{ m="Run Mode Skin"; heat="Adaptive Heat (Auto)"; warp="Warp Velocity (Auto)"; ultra="Ultra Stardust"; aurora="Aurora Borealis"; glass="Liquid Glass"; matrix="Cyber Oscilloscope"; solar="Solar Flare"; ocean="Deep Ocean Pulse"; qp="Quota Pressure Glow" }
+        "en-EU" = @{ m="Run Mode Skin"; heat="Adaptive Heat (Auto)"; warp="Warp Velocity (Auto)"; ultra="Ultra Stardust"; aurora="Aurora Borealis"; glass="Liquid Glass"; matrix="Cyber Oscilloscope"; solar="Solar Flare"; ocean="Deep Ocean Pulse"; qp="Quota Pressure Glow" }
+        "ja-JP" = @{ m="実行モード外観"; heat="コスト温度連動"; warp="ワープ速度連動"; ultra="Ultra 紫光星塵"; aurora="オーロラ"; glass="リキッドグラス"; matrix="サイバーオシロ"; solar="ソーラーフレア"; ocean="深海ソナー"; qp="残量プレッシャー表示" }
+        "ko-KR" = @{ m="실행 모드 스킨"; heat="비용 온도 연동"; warp="워프 속도 연동"; ultra="Ultra 바이올렛"; aurora="오로라"; glass="리퀴드 글래스"; matrix="사이버 오실로"; solar="솔라 플레어"; ocean="심해 소나"; qp="할당량 압력 글로우" }
+    }
+    $wt = if ($wtLabels.ContainsKey($cfg.lang)) { $wtLabels[$cfg.lang] } else { $wtLabels["en-US"] }
+    $menuWorkTheme.Header = $wt.m
+    foreach ($wk in @($workThemeMenuMap.Keys)) {
+        $workThemeMenuMap[$wk].Header = $wt[$wk]
+        $workThemeMenuMap[$wk].IsChecked = ($wk -eq $cfg.workTheme)
+    }
+    $menuQuotaPressure.Header = $wt.qp
+    $menuQuotaPressure.IsChecked = [bool]$cfg.quotaPressure
     $menuNotify.Header    = $l.mNotify
     $menuStartup.Header   = $l.mStartup
     $menuResetPos.Header  = $l.mReset
@@ -2304,17 +2352,76 @@ function Apply-Theme([string]$themeName) {
         }
     }
 
-    # Re-assert active Work Mode visual state so switching theme during running/settled never clobbers foreground or rim colors
+    # Re-assert active Work Mode visual state or Default Panel Quota Pressure
     if ($script:workPhase -eq "running") {
         Apply-WorkVisualStyle $true
-        $mainPill.BorderBrush = if ($mainPill.IsMouseOver) { New-Brush "#C4B5FD" } else { New-Brush "#A78BFA" }
-        $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#7C3AED")
-        $pillShadow.Opacity = if ($mainPill.IsMouseOver) { if ($isDark) { 0.50 } else { 0.30 } } else { if ($isDark) { 0.42 } else { 0.24 } }
     } elseif ($script:workPhase -eq "settled") {
         Apply-WorkVisualStyle $false
         $mainPill.BorderBrush = if ($isDark) { New-Brush "#059669" } else { New-Brush "#6EE7B7" }
         $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#10B981")
         $pillShadow.Opacity = if ($isDark) { 0.32 } else { 0.16 }
+    } else {
+        Apply-QuotaPressure
+    }
+}
+
+function Apply-QuotaPressure {
+    if ($script:workPhase -ne "idle") { return }
+    $isDark = ((Get-ResolvedTheme) -eq "dark")
+    $pct = $script:lastFiveHourPct
+    $bg = New-Object System.Windows.Media.LinearGradientBrush
+    $bg.StartPoint = New-Object System.Windows.Point(0, 0); $bg.EndPoint = New-Object System.Windows.Point(0, 1)
+
+    if (-not $cfg.quotaPressure -or $null -eq $pct -or [double]$pct -gt 50.0) {
+        if ($isDark) {
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#F2202025"), 0)))
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#F2141418"), 1)))
+            $mainPill.Background = $bg
+            $mainPill.BorderBrush = if ($mainPill.IsMouseOver) { New-Brush "#52525B" } else { New-Brush "#3F3F46" }
+            $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#0F172A")
+            $pillShadow.Opacity = if ($mainPill.IsMouseOver) { 0.38 } else { 0.28 }
+        } else {
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#FCFFFFFF"), 0)))
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#F6F8FAFC"), 1)))
+            $mainPill.Background = $bg
+            $mainPill.BorderBrush = if ($mainPill.IsMouseOver) { New-Brush "#B8C4D4" } else { New-Brush "#D8E0E8" }
+            $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#0F172A")
+            $pillShadow.Opacity = if ($mainPill.IsMouseOver) { 0.14 } else { 0.08 }
+        }
+    } elseif ([double]$pct -gt 20.0) {
+        # Caution tier (20% - 50%): subtle warm amber atmospheric glow
+        if ($isDark) {
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#F2272017"), 0)))
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#F2191511"), 1)))
+            $mainPill.Background = $bg
+            $mainPill.BorderBrush = if ($mainPill.IsMouseOver) { New-Brush "#F59E0B" } else { New-Brush "#B45309" }
+            $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#D97706")
+            $pillShadow.Opacity = if ($mainPill.IsMouseOver) { 0.38 } else { 0.26 }
+        } else {
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#FCFFFDF7"), 0)))
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#F6FEF6E4"), 1)))
+            $mainPill.Background = $bg
+            $mainPill.BorderBrush = if ($mainPill.IsMouseOver) { New-Brush "#D97706" } else { New-Brush "#F59E0B" }
+            $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#D97706")
+            $pillShadow.Opacity = if ($mainPill.IsMouseOver) { 0.20 } else { 0.13 }
+        }
+    } else {
+        # Critical tier (<= 20%): refined crimson pressure alert
+        if ($isDark) {
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#F22B171B"), 0)))
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#F21C1014"), 1)))
+            $mainPill.Background = $bg
+            $mainPill.BorderBrush = if ($mainPill.IsMouseOver) { New-Brush "#FCA5A5" } else { New-Brush "#EF4444" }
+            $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#EF4444")
+            $pillShadow.Opacity = if ($mainPill.IsMouseOver) { 0.46 } else { 0.34 }
+        } else {
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#FCFFF8F8"), 0)))
+            $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#F6FEECEB"), 1)))
+            $mainPill.Background = $bg
+            $mainPill.BorderBrush = if ($mainPill.IsMouseOver) { New-Brush "#EF4444" } else { New-Brush "#F87171" }
+            $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#EF4444")
+            $pillShadow.Opacity = if ($mainPill.IsMouseOver) { 0.24 } else { 0.16 }
+        }
     }
 }
 
@@ -2334,14 +2441,9 @@ $mainPill.Add_MouseEnter({
         $script:popupOpenTimer.Start()
     }
     if ($script:workPhase -eq "running") {
-        $mainPill.BorderBrush = New-Brush "#C4B5FD"
-        $pillShadow.Opacity = if ((Get-ResolvedTheme) -eq "dark") { 0.50 } else { 0.30 }
-    } elseif ((Get-ResolvedTheme) -eq "dark") {
-        $mainPill.BorderBrush = New-Brush "#52525B"
-        $pillShadow.Opacity = 0.38
-    } else {
-        $mainPill.BorderBrush = New-Brush "#B8C4D4"
-        $pillShadow.Opacity = 0.14
+        Apply-WorkVisualStyle $true
+    } elseif ($script:workPhase -eq "idle") {
+        Apply-QuotaPressure
     }
 })
 $mainPill.Add_MouseLeave({
@@ -2353,14 +2455,9 @@ $mainPill.Add_MouseLeave({
         $mainPill.BorderBrush = if ((Get-ResolvedTheme) -eq "dark") { New-Brush "#059669" } else { New-Brush "#6EE7B7" }
         $pillShadow.Opacity = if ((Get-ResolvedTheme) -eq "dark") { 0.32 } else { 0.16 }
     } elseif ($script:workPhase -eq "running") {
-        $mainPill.BorderBrush = New-Brush "#A78BFA"
-        $pillShadow.Opacity = if ((Get-ResolvedTheme) -eq "dark") { 0.42 } else { 0.24 }
-    } elseif ((Get-ResolvedTheme) -eq "dark") {
-        $mainPill.BorderBrush = New-Brush "#3F3F46"
-        $pillShadow.Opacity = 0.28
+        Apply-WorkVisualStyle $true
     } else {
-        $mainPill.BorderBrush = New-Brush "#D8E0E8"
-        $pillShadow.Opacity = 0.08
+        Apply-QuotaPressure
     }
 })
 
@@ -2772,6 +2869,7 @@ function Reset-EcgBuffer {
 }
 
 function Inject-EcgSpike([double]$deltaTokens) {
+    $script:warpBoost = [Math]::Min(1.0, $script:warpBoost + 0.85)
     $amp = [Math]::Min(0.94, 0.30 + [Math]::Log10([Math]::Max(1000.0, $deltaTokens) / 1000.0) * 0.24)
     $script:ecgPulseQueue.Enqueue(0.08)
     $script:ecgPulseQueue.Enqueue([Math]::Min(0.96, 0.16 + $amp))
@@ -2912,20 +3010,20 @@ $settleEcgBox.Add_MouseLeftButtonDown({
     Toggle-EcgMode
 })
 
-# Ultra Violet Stardust Particle Pool (18 parallax white particles drifting right -> left during "running")
-$script:ultraParticles = @()
+# Multi-Skin Work Mode Ambient Engine (Ultra / Aurora / Glass / Matrix / Solar / Ocean + Reactive Heat / Warp)
+$script:activeEffWorkTheme = "ultra"
+$script:warpBoost = 0.0
+$script:ambientPhase = 0.0
 $script:ultraRng = New-Object System.Random
+
+# 1. Particle pool (shared by Ultra stardust, Solar embers, Warp velocity streaks)
+$script:ultraParticles = @()
 for ($pi = 0; $pi -lt 18; $pi++) {
     $sz = 1.4 + ($script:ultraRng.NextDouble() * 1.6)
     $el = New-Object System.Windows.Shapes.Ellipse
-    if ($sz -ge 2.2) {
-        # Foreground fast stardust micro-streak for Codex Ultra motion depth
-        $el.Width = [Math]::Round($sz * 1.65, 2)
-        $el.Height = [Math]::Round($sz * 0.90, 2)
-    } else {
-        $el.Width = $sz
-        $el.Height = $sz
-    }
+    $baseW = if ($sz -ge 2.2) { [Math]::Round($sz * 1.65, 2) } else { [Math]::Round($sz, 2) }
+    $baseH = if ($sz -ge 2.2) { [Math]::Round($sz * 0.90, 2) } else { [Math]::Round($sz, 2) }
+    $el.Width = $baseW; $el.Height = $baseH
     $el.Fill = New-Brush "#FFFFFF"
     $baseOp = 0.28 + ($script:ultraRng.NextDouble() * 0.62)
     $el.Opacity = $baseOp
@@ -2935,62 +3033,363 @@ for ($pi = 0; $pi -lt 18; $pi++) {
     [System.Windows.Controls.Canvas]::SetTop($el, $py)
     [void]$ultraParticleCanvas.Children.Add($el)
     $script:ultraParticles += [PSCustomObject]@{
-        El     = $el
-        X      = $px
-        Y      = $py
-        BaseY  = $py
-        Speed  = 0.55 + ($script:ultraRng.NextDouble() * 1.25)
-        Phase  = $script:ultraRng.NextDouble() * 6.283
-        BaseOp = $baseOp
+        El = $el; X = $px; BaseY = $py; BaseW = $baseW; BaseH = $baseH
+        Speed = 0.55 + ($script:ultraRng.NextDouble() * 1.25)
+        Phase = $script:ultraRng.NextDouble() * 6.283; BaseOp = $baseOp
     }
+}
+
+# 2. Aurora Borealis ribbons (3 large soft radial blobs)
+$script:auroraRibbons = @()
+$auroraSpecs = @(
+    @{ c1="#6810B981"; c2="#0010B981"; w=190; h=44; x=20.0;  y=-6.0; spd=0.045; ph=0.0 },
+    @{ c1="#5C06B6D4"; c2="#0006B6D4"; w=175; h=42; x=140.0; y=-4.0; spd=0.036; ph=2.1 },
+    @{ c1="#528B5CF6"; c2="#008B5CF6"; w=165; h=40; x=220.0; y=-5.0; spd=0.052; ph=4.2 }
+)
+foreach ($sp in $auroraSpecs) {
+    $el = New-Object System.Windows.Shapes.Ellipse
+    $el.Width = $sp.w; $el.Height = $sp.h; $el.Visibility = [System.Windows.Visibility]::Collapsed
+    $rb = New-Object System.Windows.Media.RadialGradientBrush
+    $rb.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString($sp.c1), 0.0)))
+    $rb.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString($sp.c2), 1.0)))
+    $el.Fill = $rb
+    [System.Windows.Controls.Canvas]::SetLeft($el, $sp.x)
+    [System.Windows.Controls.Canvas]::SetTop($el, $sp.y)
+    [void]$ultraParticleCanvas.Children.Add($el)
+    $script:auroraRibbons += [PSCustomObject]@{ El=$el; BaseX=$sp.x; BaseY=$sp.y; Spd=$sp.spd; Phase=$sp.ph }
+}
+
+# 3. Cyber Oscilloscope (Matrix) phosphor grid + sweeping scan beam
+$script:matrixElements = @()
+foreach ($gy in @(10, 20, 30)) {
+    $ln = New-Object System.Windows.Shapes.Line
+    $ln.X1 = 0; $ln.Y1 = $gy; $ln.X2 = 460; $ln.Y2 = $gy
+    $ln.Stroke = New-Brush "#1C10B981"; $ln.StrokeThickness = 0.6
+    $ln.Visibility = [System.Windows.Visibility]::Collapsed
+    [void]$ultraParticleCanvas.Children.Add($ln)
+    $script:matrixElements += $ln
+}
+for ($gx = 24; $gx -le 440; $gx += 28) {
+    $ln = New-Object System.Windows.Shapes.Line
+    $ln.X1 = $gx; $ln.Y1 = 0; $ln.X2 = $gx; $ln.Y2 = 44
+    $ln.Stroke = New-Brush "#1410B981"; $ln.StrokeThickness = 0.6
+    $ln.Visibility = [System.Windows.Visibility]::Collapsed
+    [void]$ultraParticleCanvas.Children.Add($ln)
+    $script:matrixElements += $ln
+}
+$script:matrixScanBeam = New-Object System.Windows.Shapes.Rectangle
+$script:matrixScanBeam.Width = 54; $script:matrixScanBeam.Height = 46
+$sb = New-Object System.Windows.Media.LinearGradientBrush
+$sb.StartPoint = New-Object System.Windows.Point(0, 0.5); $sb.EndPoint = New-Object System.Windows.Point(1, 0.5)
+$sb.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#0010B981"), 0.0)))
+$sb.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#4810B981"), 0.85)))
+$sb.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#8834D399"), 1.0)))
+$script:matrixScanBeam.Fill = $sb
+$script:matrixScanBeam.Visibility = [System.Windows.Visibility]::Collapsed
+[void]$ultraParticleCanvas.Children.Add($script:matrixScanBeam)
+$script:matrixScanX = -54.0
+
+# 4. Deep Ocean Sonar concentric ripples (3 rings expanding from left pulse dot)
+$script:oceanRipples = @()
+for ($ri = 0; $ri -lt 3; $ri++) {
+    $el = New-Object System.Windows.Shapes.Ellipse
+    $el.Width = 10; $el.Height = 10; $el.StrokeThickness = 1.1
+    $el.Stroke = New-Brush "#8838BDF8"; $el.Fill = [System.Windows.Media.Brushes]::Transparent
+    $el.Visibility = [System.Windows.Visibility]::Collapsed
+    [void]$ultraParticleCanvas.Children.Add($el)
+    $script:oceanRipples += [PSCustomObject]@{ El=$el; Prog=($ri / 3.0) }
+}
+
+# 5. Liquid Glass edge shimmer sweep
+$script:glassShimmer = New-Object System.Windows.Shapes.Rectangle
+$script:glassShimmer.Width = 90; $script:glassShimmer.Height = 46
+$gs = New-Object System.Windows.Media.LinearGradientBrush
+$gs.StartPoint = New-Object System.Windows.Point(0, 0.5); $gs.EndPoint = New-Object System.Windows.Point(1, 0.5)
+$gs.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#0038BDF8"), 0.0)))
+$gs.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#3838BDF8"), 0.5)))
+$gs.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#008B5CF6"), 1.0)))
+$script:glassShimmer.Fill = $gs
+$script:glassShimmer.Visibility = [System.Windows.Visibility]::Collapsed
+[void]$ultraParticleCanvas.Children.Add($script:glassShimmer)
+$script:glassShimmerX = -90.0
+
+function Resolve-EffectiveWorkTheme {
+    if ($cfg.workTheme -eq "heat") {
+        $usd = [double]$script:targetTurnCostUsd
+        if ($usd -lt 0.15) { return "aurora" }
+        if ($usd -lt 0.70) { return "ultra" }
+        return "solar"
+    }
+    return $cfg.workTheme
 }
 
 function Step-UltraParticles {
-    $cw = if ($ultraBgLayer.ActualWidth -gt 40) { $ultraBgLayer.ActualWidth } else { 340.0 }
+    $cw = if ($ultraBgLayer.ActualWidth -gt 40) { $ultraBgLayer.ActualWidth } else { 360.0 }
     $ch = if ($ultraBgLayer.ActualHeight -gt 12) { $ultraBgLayer.ActualHeight } else { 38.0 }
-    foreach ($pt in $script:ultraParticles) {
-        $pt.X -= $pt.Speed
-        $pt.Phase += 0.14
-        if ($pt.X -lt -4.0) {
-            $pt.X = $cw + ($script:ultraRng.NextDouble() * 18.0)
-            $pt.BaseY = 3.0 + ($script:ultraRng.NextDouble() * ($ch - 7.0))
+    $eff = $script:activeEffWorkTheme
+    $script:ambientPhase += 0.06
+    $script:warpBoost = $script:warpBoost * 0.93
+    if ($script:warpBoost -lt 0.01) { $script:warpBoost = 0.0 }
+
+    if ($eff -in @("ultra", "solar", "warp")) {
+        $spdMul = if ($eff -eq "warp") { 0.75 + ($script:warpBoost * 3.2) } elseif ($eff -eq "solar") { 0.9 } else { 1.0 }
+        foreach ($pt in $script:ultraParticles) {
+            $pt.X -= ($pt.Speed * $spdMul)
+            $pt.Phase += 0.14
+            if ($eff -eq "solar") {
+                $pt.BaseY -= (0.28 + ($pt.Speed * 0.12))
+                if ($pt.BaseY -lt -3.0) { $pt.BaseY = $ch + 2.0 }
+            }
+            if ($pt.X -lt -20.0) {
+                $pt.X = $cw + ($script:ultraRng.NextDouble() * 18.0)
+                $pt.BaseY = if ($eff -eq "solar") { $ch - ($script:ultraRng.NextDouble() * 12.0) } else { 3.0 + ($script:ultraRng.NextDouble() * ($ch - 7.0)) }
+            }
+            if ($eff -eq "warp") {
+                $pt.El.Width = [Math]::Round($pt.BaseW + ($script:warpBoost * 15.0 * $pt.Speed), 1)
+                $pt.El.Height = [Math]::Max(1.0, [Math]::Round($pt.BaseH * (1.0 - ($script:warpBoost * 0.25)), 2))
+            } else {
+                $pt.El.Width = $pt.BaseW; $pt.El.Height = $pt.BaseH
+            }
+            $ny = $pt.BaseY + ([Math]::Sin($pt.Phase) * 1.1)
+            $op = [Math]::Max(0.15, [Math]::Min(0.95, $pt.BaseOp + ([Math]::Sin($pt.Phase * 1.3) * 0.22)))
+            [System.Windows.Controls.Canvas]::SetLeft($pt.El, $pt.X)
+            [System.Windows.Controls.Canvas]::SetTop($pt.El, $ny)
+            $pt.El.Opacity = $op
         }
-        $ny = $pt.BaseY + ([Math]::Sin($pt.Phase) * 1.1)
-        $op = [Math]::Max(0.15, [Math]::Min(0.95, $pt.BaseOp + ([Math]::Sin($pt.Phase * 1.3) * 0.22)))
-        [System.Windows.Controls.Canvas]::SetLeft($pt.El, $pt.X)
-        [System.Windows.Controls.Canvas]::SetTop($pt.El, $ny)
-        $pt.El.Opacity = $op
+    } elseif ($eff -eq "aurora") {
+        foreach ($rb in $script:auroraRibbons) {
+            $rb.Phase += $rb.Spd
+            $nx = $rb.BaseX + ([Math]::Sin($rb.Phase) * 46.0)
+            $ny = $rb.BaseY + ([Math]::Cos($rb.Phase * 0.8) * 3.5)
+            [System.Windows.Controls.Canvas]::SetLeft($rb.El, $nx)
+            [System.Windows.Controls.Canvas]::SetTop($rb.El, $ny)
+            $rb.El.Opacity = 0.55 + ([Math]::Sin($rb.Phase * 1.2) * 0.28)
+        }
+    } elseif ($eff -eq "matrix") {
+        $script:matrixScanX += 3.8
+        if ($script:matrixScanX -gt ($cw + 20.0)) { $script:matrixScanX = -56.0 }
+        [System.Windows.Controls.Canvas]::SetLeft($script:matrixScanBeam, $script:matrixScanX)
+        [System.Windows.Controls.Canvas]::SetTop($script:matrixScanBeam, 0)
+    } elseif ($eff -eq "ocean") {
+        foreach ($rp in $script:oceanRipples) {
+            $rp.Prog += 0.015
+            if ($rp.Prog -ge 1.0) { $rp.Prog = 0.0 }
+            $d = 8.0 + ($rp.Prog * 115.0)
+            $rp.El.Width = $d; $rp.El.Height = $d
+            $rp.El.Opacity = [Math]::Max(0.0, (1.0 - $rp.Prog) * 0.72)
+            [System.Windows.Controls.Canvas]::SetLeft($rp.El, 18.0 - ($d / 2.0))
+            [System.Windows.Controls.Canvas]::SetTop($rp.El, ($ch / 2.0) - ($d / 2.0))
+        }
+    } elseif ($eff -eq "glass") {
+        $script:glassShimmerX += 2.6
+        if ($script:glassShimmerX -gt ($cw + 60.0)) { $script:glassShimmerX = -100.0 }
+        [System.Windows.Controls.Canvas]::SetLeft($script:glassShimmer, $script:glassShimmerX)
+        [System.Windows.Controls.Canvas]::SetTop($script:glassShimmer, 0)
     }
 }
 
-function Apply-WorkVisualStyle([bool]$isUltraRunning) {
+function Apply-WorkVisualStyle([bool]$isRunning) {
     $isDark = ((Get-ResolvedTheme) -eq "dark")
-    if ($isUltraRunning) {
-        $workDot.Fill = New-Brush "#FFFFFF"
-        $workHalo.Fill = New-Brush "#FFFFFF"
-        $workPhaseLbl.Foreground = New-Brush "#E9D5FF"
-        $workTimerTxt.Foreground = New-Brush "#FFFFFF"
-        $workCostTxt.Foreground  = New-Brush "#A7F3D0"
-        $workTokensTxt.Foreground = New-Brush "#FFFFFF"
-        $workDotSep.Foreground = New-Brush "#C4B5FD"
-        $workDiv2.Background = New-Brush "#55FFFFFF"
-        $workMiniQuotaTxt.Foreground = New-Brush "#E9D5FF"
-        $workEcgFrame.Background = if ($workEcgFrame.IsMouseOver) { New-Brush "#38000000" } else { New-Brush "#26000000" }
-        $workEcgFrame.BorderBrush = if ($workEcgFrame.IsMouseOver) { New-Brush "#55FFFFFF" } else { New-Brush "#30FFFFFF" }
-        $workEcgBaseLine.Stroke = New-Brush "#38FFFFFF"
-        $workEcgHead.Fill = New-Brush "#FFFFFF"
-        $workEcgHeadGlow.Fill = New-Brush "#66A7F3D0"
+    if ($isRunning) {
+        $eff = Resolve-EffectiveWorkTheme
+        $script:activeEffWorkTheme = $eff
+
+        # Toggle ambient layer visibility cleanly
+        $visPart   = if ($eff -in @("ultra", "solar", "warp")) { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        $visAurora = if ($eff -eq "aurora") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        $visMatrix = if ($eff -eq "matrix") { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        $visOcean  = if ($eff -eq "ocean")  { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        $visGlass  = if ($eff -eq "glass")  { [System.Windows.Visibility]::Visible } else { [System.Windows.Visibility]::Collapsed }
+        foreach ($pt in $script:ultraParticles) { $pt.El.Visibility = $visPart }
+        foreach ($rb in $script:auroraRibbons)  { $rb.El.Visibility = $visAurora }
+        foreach ($me in $script:matrixElements) { $me.Visibility = $visMatrix }
+        $script:matrixScanBeam.Visibility = $visMatrix
+        foreach ($rp in $script:oceanRipples)   { $rp.El.Visibility = $visOcean }
+        $script:glassShimmer.Visibility = $visGlass
+
+        $bg = New-Object System.Windows.Media.LinearGradientBrush
+        $bg.StartPoint = New-Object System.Windows.Point(0, 0.5); $bg.EndPoint = New-Object System.Windows.Point(1, 0.5)
         $lg = New-Object System.Windows.Media.LinearGradientBrush
         $lg.StartPoint = New-Object System.Windows.Point(0, 0.5); $lg.EndPoint = New-Object System.Windows.Point(1, 0.5)
-        $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#FFFFFF"), 0.0)))
-        $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#67E8F9"), 0.55)))
-        $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#6EE7B7"), 1.0)))
-        $workEcgLine.Stroke = $lg
         $ag = New-Object System.Windows.Media.LinearGradientBrush
         $ag.StartPoint = New-Object System.Windows.Point(0, 0); $ag.EndPoint = New-Object System.Windows.Point(0, 1)
-        $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#55FFFFFF"), 0.0)))
-        $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#286EE7B7"), 0.6)))
-        $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#006EE7B7"), 1.0)))
+
+        $hov = $mainPill.IsMouseOver
+        $ecgHov = $workEcgFrame.IsMouseOver
+
+        switch ($eff) {
+            "aurora" {
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#081424"), 0.0)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#0D2A3A"), 0.48)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#15354A"), 0.78)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#1B2444"), 1.0)))
+                $mainPill.BorderBrush = if ($hov) { New-Brush "#5EEAD4" } else { New-Brush "#2DD4BF" }
+                $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#0D9488")
+                $pillShadow.Opacity = if ($hov) { 0.44 } else { 0.28 }
+                $workDot.Fill = New-Brush "#5EEAD4"; $workHalo.Fill = New-Brush "#5EEAD4"
+                $workPhaseLbl.Foreground = New-Brush "#A5F3FC"; $workTimerTxt.Foreground = New-Brush "#FFFFFF"
+                $workCostTxt.Foreground = New-Brush "#6EE7B7"; $workTokensTxt.Foreground = New-Brush "#F8FAFC"
+                $workDotSep.Foreground = New-Brush "#67E8F9"; $workDiv2.Background = New-Brush "#44FFFFFF"; $workMiniQuotaTxt.Foreground = New-Brush "#CFFAFE"
+                $workEcgFrame.Background = if ($ecgHov) { New-Brush "#38000000" } else { New-Brush "#24000000" }
+                $workEcgFrame.BorderBrush = if ($ecgHov) { New-Brush "#665EEAD4" } else { New-Brush "#335EEAD4" }
+                $workEcgBaseLine.Stroke = New-Brush "#30FFFFFF"
+                $workEcgHead.Fill = New-Brush "#5EEAD4"; $workEcgHeadGlow.Fill = New-Brush "#665EEAD4"
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#6EE7B7"), 0.0)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#67E8F9"), 0.55)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#C4B5FD"), 1.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#485EEAD4"), 0.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#005EEAD4"), 1.0)))
+            }
+            "glass" {
+                if ($isDark) {
+                    $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#EE1E222B"), 0.0)))
+                    $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#E8161922"), 1.0)))
+                    $mainPill.BorderBrush = if ($hov) { New-Brush "#60A5FA" } else { New-Brush "#3B4254" }
+                    $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#3B82F6")
+                    $pillShadow.Opacity = if ($hov) { 0.36 } else { 0.24 }
+                    $workDot.Fill = New-Brush "#38BDF8"; $workHalo.Fill = New-Brush "#38BDF8"
+                    $workPhaseLbl.Foreground = New-Brush "#94A3B8"; $workTimerTxt.Foreground = New-Brush "#F8FAFC"
+                    $workCostTxt.Foreground = New-Brush "#34D399"; $workTokensTxt.Foreground = New-Brush "#FAFAFA"
+                    $workDotSep.Foreground = New-Brush "#64748B"; $workDiv2.Background = New-Brush "#334155"; $workMiniQuotaTxt.Foreground = New-Brush "#94A3B8"
+                    $workEcgFrame.Background = if ($ecgHov) { New-Brush "#2838BDF8" } else { New-Brush "#1838BDF8" }
+                    $workEcgFrame.BorderBrush = if ($ecgHov) { New-Brush "#5538BDF8" } else { New-Brush "#2638BDF8" }
+                    $workEcgBaseLine.Stroke = New-Brush "#28FFFFFF"
+                } else {
+                    $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#F6FFFFFF"), 0.0)))
+                    $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#ECF0F7FF"), 1.0)))
+                    $mainPill.BorderBrush = if ($hov) { New-Brush "#60A5FA" } else { New-Brush "#BFDBFE" }
+                    $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#3B82F6")
+                    $pillShadow.Opacity = if ($hov) { 0.22 } else { 0.14 }
+                    $workDot.Fill = New-Brush "#2563EB"; $workHalo.Fill = New-Brush "#3B82F6"
+                    $workPhaseLbl.Foreground = New-Brush "#64748B"; $workTimerTxt.Foreground = New-Brush "#1D4ED8"
+                    $workCostTxt.Foreground = New-Brush "#059669"; $workTokensTxt.Foreground = New-Brush "#0F172A"
+                    $workDotSep.Foreground = New-Brush "#94A3B8"; $workDiv2.Background = New-Brush "#CBD5E1"; $workMiniQuotaTxt.Foreground = New-Brush "#64748B"
+                    $workEcgFrame.Background = if ($ecgHov) { New-Brush "#1E3B82F6" } else { New-Brush "#123B82F6" }
+                    $workEcgFrame.BorderBrush = if ($ecgHov) { New-Brush "#443B82F6" } else { New-Brush "#223B82F6" }
+                    $workEcgBaseLine.Stroke = New-Brush "#2864748B"
+                }
+                $workEcgHead.Fill = New-Brush "#38BDF8"; $workEcgHeadGlow.Fill = New-Brush "#5538BDF8"
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#3B82F6"), 0.0)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#10B981"), 1.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#383B82F6"), 0.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#0010B981"), 1.0)))
+            }
+            "matrix" {
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#050E09"), 0.0)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#091C11"), 0.55)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#06120B"), 1.0)))
+                $mainPill.BorderBrush = if ($hov) { New-Brush "#34D399" } else { New-Brush "#10B981" }
+                $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#10B981")
+                $pillShadow.Opacity = if ($hov) { 0.48 } else { 0.32 }
+                $workDot.Fill = New-Brush "#34D399"; $workHalo.Fill = New-Brush "#10B981"
+                $workPhaseLbl.Foreground = New-Brush "#6EE7B7"; $workTimerTxt.Foreground = New-Brush "#A7F3D0"
+                $workCostTxt.Foreground = New-Brush "#34D399"; $workTokensTxt.Foreground = New-Brush "#ECFDF5"
+                $workDotSep.Foreground = New-Brush "#059669"; $workDiv2.Background = New-Brush "#4410B981"; $workMiniQuotaTxt.Foreground = New-Brush "#6EE7B7"
+                $workEcgFrame.Background = if ($ecgHov) { New-Brush "#2610B981" } else { New-Brush "#1610B981" }
+                $workEcgFrame.BorderBrush = if ($ecgHov) { New-Brush "#6634D399" } else { New-Brush "#3810B981" }
+                $workEcgBaseLine.Stroke = New-Brush "#3810B981"
+                $workEcgHead.Fill = New-Brush "#A7F3D0"; $workEcgHeadGlow.Fill = New-Brush "#7734D399"
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#10B981"), 0.0)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#34D399"), 0.6)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#D1FAE5"), 1.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#4810B981"), 0.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#0010B981"), 1.0)))
+            }
+            "solar" {
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#7C1D12"), 0.0)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#C2410C"), 0.45)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#EA580C"), 0.78)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#F59E0B"), 1.0)))
+                foreach ($pt in $script:ultraParticles) { $pt.El.Fill = New-Brush "#FEF08A" }
+                $mainPill.BorderBrush = if ($hov) { New-Brush "#FDE68A" } else { New-Brush "#FBBF24" }
+                $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#EA580C")
+                $pillShadow.Opacity = if ($hov) { 0.50 } else { 0.34 }
+                $workDot.Fill = New-Brush "#FEF08A"; $workHalo.Fill = New-Brush "#FDE68A"
+                $workPhaseLbl.Foreground = New-Brush "#FFEDD5"; $workTimerTxt.Foreground = New-Brush "#FFFFFF"
+                $workCostTxt.Foreground = New-Brush "#FEF08A"; $workTokensTxt.Foreground = New-Brush "#FFFFFF"
+                $workDotSep.Foreground = New-Brush "#FDBA74"; $workDiv2.Background = New-Brush "#55FFFFFF"; $workMiniQuotaTxt.Foreground = New-Brush "#FFEDD5"
+                $workEcgFrame.Background = if ($ecgHov) { New-Brush "#38000000" } else { New-Brush "#26000000" }
+                $workEcgFrame.BorderBrush = if ($ecgHov) { New-Brush "#66FEF08A" } else { New-Brush "#33FEF08A" }
+                $workEcgBaseLine.Stroke = New-Brush "#38FFFFFF"
+                $workEcgHead.Fill = New-Brush "#FFFFFF"; $workEcgHeadGlow.Fill = New-Brush "#77FEF08A"
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#FFFFFF"), 0.0)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#FEF08A"), 0.55)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#FDBA74"), 1.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#50FEF08A"), 0.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#00F59E0B"), 1.0)))
+            }
+            "ocean" {
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#061326"), 0.0)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#0B2545"), 0.5)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#0E3B5E"), 1.0)))
+                $mainPill.BorderBrush = if ($hov) { New-Brush "#7DD3FC" } else { New-Brush "#38BDF8" }
+                $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#0284C7")
+                $pillShadow.Opacity = if ($hov) { 0.45 } else { 0.30 }
+                $workDot.Fill = New-Brush "#38BDF8"; $workHalo.Fill = New-Brush "#38BDF8"
+                $workPhaseLbl.Foreground = New-Brush "#BAE6FD"; $workTimerTxt.Foreground = New-Brush "#F0F9FF"
+                $workCostTxt.Foreground = New-Brush "#7DD3FC"; $workTokensTxt.Foreground = New-Brush "#FFFFFF"
+                $workDotSep.Foreground = New-Brush "#38BDF8"; $workDiv2.Background = New-Brush "#447DD3FC"; $workMiniQuotaTxt.Foreground = New-Brush "#BAE6FD"
+                $workEcgFrame.Background = if ($ecgHov) { New-Brush "#34000000" } else { New-Brush "#22000000" }
+                $workEcgFrame.BorderBrush = if ($ecgHov) { New-Brush "#667DD3FC" } else { New-Brush "#3338BDF8" }
+                $workEcgBaseLine.Stroke = New-Brush "#307DD3FC"
+                $workEcgHead.Fill = New-Brush "#E0F2FE"; $workEcgHeadGlow.Fill = New-Brush "#6638BDF8"
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#E0F2FE"), 0.0)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#38BDF8"), 0.55)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#34D399"), 1.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#4838BDF8"), 0.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#0038BDF8"), 1.0)))
+            }
+            "warp" {
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#0B1026"), 0.0)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#1E1B4B"), 0.42)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#312E81"), 0.74)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#2563EB"), 1.0)))
+                foreach ($pt in $script:ultraParticles) { $pt.El.Fill = New-Brush "#E0F2FE" }
+                $mainPill.BorderBrush = if ($hov) { New-Brush "#93C5FD" } else { New-Brush "#60A5FA" }
+                $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#2563EB")
+                $pillShadow.Opacity = if ($hov) { 0.48 } else { 0.32 }
+                $workDot.Fill = New-Brush "#67E8F9"; $workHalo.Fill = New-Brush "#60A5FA"
+                $workPhaseLbl.Foreground = New-Brush "#BFDBFE"; $workTimerTxt.Foreground = New-Brush "#FFFFFF"
+                $workCostTxt.Foreground = New-Brush "#67E8F9"; $workTokensTxt.Foreground = New-Brush "#FFFFFF"
+                $workDotSep.Foreground = New-Brush "#93C5FD"; $workDiv2.Background = New-Brush "#48FFFFFF"; $workMiniQuotaTxt.Foreground = New-Brush "#DBEAFE"
+                $workEcgFrame.Background = if ($ecgHov) { New-Brush "#38000000" } else { New-Brush "#26000000" }
+                $workEcgFrame.BorderBrush = if ($ecgHov) { New-Brush "#6667E8F9" } else { New-Brush "#3360A5FA" }
+                $workEcgBaseLine.Stroke = New-Brush "#38FFFFFF"
+                $workEcgHead.Fill = New-Brush "#FFFFFF"; $workEcgHeadGlow.Fill = New-Brush "#7767E8F9"
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#FFFFFF"), 0.0)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#67E8F9"), 0.55)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#60A5FA"), 1.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#4867E8F9"), 0.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#0060A5FA"), 1.0)))
+            }
+            default {
+                # Ultra Violet Stardust
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#2563EB"), 0.0)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#5B46F6"), 0.42)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#8B5CF6"), 0.76)))
+                $bg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#A855F7"), 1.0)))
+                foreach ($pt in $script:ultraParticles) { $pt.El.Fill = New-Brush "#FFFFFF" }
+                $mainPill.BorderBrush = if ($hov) { New-Brush "#C4B5FD" } else { New-Brush "#A78BFA" }
+                $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#7C3AED")
+                $pillShadow.Opacity = if ($hov) { if ($isDark) { 0.50 } else { 0.30 } } else { if ($isDark) { 0.42 } else { 0.24 } }
+                $workDot.Fill = New-Brush "#FFFFFF"; $workHalo.Fill = New-Brush "#FFFFFF"
+                $workPhaseLbl.Foreground = New-Brush "#E9D5FF"; $workTimerTxt.Foreground = New-Brush "#FFFFFF"
+                $workCostTxt.Foreground = New-Brush "#A7F3D0"; $workTokensTxt.Foreground = New-Brush "#FFFFFF"
+                $workDotSep.Foreground = New-Brush "#C4B5FD"; $workDiv2.Background = New-Brush "#55FFFFFF"; $workMiniQuotaTxt.Foreground = New-Brush "#E9D5FF"
+                $workEcgFrame.Background = if ($ecgHov) { New-Brush "#38000000" } else { New-Brush "#26000000" }
+                $workEcgFrame.BorderBrush = if ($ecgHov) { New-Brush "#55FFFFFF" } else { New-Brush "#30FFFFFF" }
+                $workEcgBaseLine.Stroke = New-Brush "#38FFFFFF"
+                $workEcgHead.Fill = New-Brush "#FFFFFF"; $workEcgHeadGlow.Fill = New-Brush "#66A7F3D0"
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#FFFFFF"), 0.0)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#67E8F9"), 0.55)))
+                $lg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#6EE7B7"), 1.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#55FFFFFF"), 0.0)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#286EE7B7"), 0.6)))
+                $ag.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString("#006EE7B7"), 1.0)))
+            }
+        }
+        $ultraBgLayer.Background = $bg
+        $workEcgLine.Stroke = $lg
         $workEcgArea.Fill = $ag
     } else {
         $workDot.Fill = New-Brush "#3B82F6"
@@ -3022,12 +3421,15 @@ function Apply-WorkVisualStyle([bool]$isUltraRunning) {
     }
 }
 
-# 20fps (50ms) Live Waveform + Smooth Count-Up Tween + Ultra Stardust Particle Timer
+# 20fps (50ms) Live Waveform + Smooth Count-Up Tween + Multi-Skin Ambient Timer
 $script:ecgTimer = New-Object System.Windows.Threading.DispatcherTimer
 $script:ecgTimer.Interval = [TimeSpan]::FromMilliseconds(50)
 $script:ecgTimer.Add_Tick({
     if ($script:workPhase -ne "running") { $script:ecgTimer.Stop(); return }
     $script:ecgFrameCount++
+    if ($cfg.workTheme -eq "heat" -and (Resolve-EffectiveWorkTheme) -ne $script:activeEffWorkTheme) {
+        Apply-WorkVisualStyle $true
+    }
     Step-UltraParticles
 
     # Smooth count-up tween toward latest token & USD targets
@@ -3073,8 +3475,8 @@ $script:ecgTimer.Add_Tick({
 
 function Format-WorkElapsed([int]$secs, [bool]$settled = $false) {
     if ($secs -lt 0) { $secs = 0 }
-    $m = [Math]::Floor($secs / 60)
-    $s = $secs % 60
+    $m = [int][Math]::Floor($secs / 60)
+    $s = [int]($secs % 60)
     if ($settled) {
         if ($m -gt 0) { return "${m}m${s}s" }
         return "${s}s"
@@ -3246,9 +3648,7 @@ $script:morphSwapTimer.Add_Tick({
         Apply-WorkVisualStyle $false
         $workPillContent.Visibility = [System.Windows.Visibility]::Collapsed
         $defaultPillContent.Visibility = [System.Windows.Visibility]::Visible
-        $mainPill.BorderBrush = if ($isDark) { New-Brush "#3F3F46" } else { New-Brush "#D8E0E8" }
-        $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#0F172A")
-        $pillShadow.Opacity = if ($isDark) { 0.28 } else { 0.08 }
+        Apply-QuotaPressure
 
         $op = New-Object System.Windows.Media.Animation.DoubleAnimation(0.0, 1.0, $durIn); $op.EasingFunction = $ease
         $ty = New-Object System.Windows.Media.Animation.DoubleAnimation(-4.0, 0.0, $durIn); $ty.EasingFunction = $ease
@@ -3269,11 +3669,10 @@ $script:morphSwapTimer.Add_Tick({
         $workEcgHead.Visibility = [System.Windows.Visibility]::Visible
         $workEcgHeadGlow.Visibility = [System.Windows.Visibility]::Visible
         $workPhaseLbl.Text = $l.workRunLbl
+        $initSec = if ($script:turnStartUtc -gt [DateTime]::MinValue) { [int][Math]::Max(0, [Math]::Floor(([DateTime]::UtcNow - $script:turnStartUtc).TotalSeconds)) } else { 0 }
+        $workTimerTxt.Text = Format-WorkElapsed $initSec $false
         Apply-WorkVisualStyle $true
         $ultraBgLayer.BeginAnimation([System.Windows.UIElement]::OpacityProperty, (New-Object System.Windows.Media.Animation.DoubleAnimation(0.96, [System.Windows.Duration]::new([TimeSpan]::FromMilliseconds(240)))))
-        $mainPill.BorderBrush = New-Brush "#A78BFA"
-        $pillShadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString("#7C3AED")
-        $pillShadow.Opacity = if ($isDark) { 0.42 } else { 0.24 }
         Set-WorkPulse $true
         $script:ecgTimer.Start()
     } elseif ($target -eq "settled") {
@@ -3451,6 +3850,29 @@ $menuWorkMode.Add_Click({
     Save-OverlayConfig
     if (-not $cfg.workMode -and $script:workPhase -ne "idle") {
         Set-WorkPhase "idle"
+    }
+})
+foreach ($wtKey in @($workThemeMenuMap.Keys)) {
+    $wtmi = $workThemeMenuMap[$wtKey]
+    $wtmi.Tag = $wtKey
+    $wtmi.Add_Click({
+        param($sender, $e)
+        $chosen = [string]$sender.Tag
+        if ($chosen -in $script:ValidWorkThemes) {
+            $cfg.workTheme = $chosen
+            foreach ($k in @($workThemeMenuMap.Keys)) { $workThemeMenuMap[$k].IsChecked = ($k -eq $cfg.workTheme) }
+            Save-OverlayConfig
+            if ($script:workPhase -eq "running") {
+                Apply-WorkVisualStyle $true
+            }
+        }
+    })
+}
+$menuQuotaPressure.Add_Click({
+    $cfg.quotaPressure = [bool]$menuQuotaPressure.IsChecked
+    Save-OverlayConfig
+    if ($script:workPhase -eq "idle") {
+        Apply-QuotaPressure
     }
 })
 $menuNotify.Add_Click({

@@ -5,6 +5,10 @@
   "tokenView": "total",
   "lang": "en-US",
   "notifications": true,
+  "workMode": true,
+  "workTheme": "ultra",
+  "quotaPressure": true,
+  "ecgMode": "cumulative",
   "proxy": "",
   "exchangeRate": 0,
   "pricing": {

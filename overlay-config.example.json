@@ -6,6 +6,8 @@
   "lang": "zh-CN",
   "notifications": true,
   "workMode": true,
+  "workTheme": "ultra",
+  "quotaPressure": true,
   "ecgMode": "cumulative",
   "currencyCode": "auto",
   "rateOverrides": {}

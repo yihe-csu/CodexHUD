@@ -1,6 +1,7 @@
 <Project>
   <PropertyGroup>
     <Product>CodexHUD</Product>
+    <Version>1.1.0</Version>
     <Description>Windows HUD for Codex usage and API-equivalent cost estimates.</Description>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>

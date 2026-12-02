@@ -58,6 +58,8 @@ if (-not $xaml.Success) { throw 'Upstream XAML not found' }
 $view = $xaml.Groups[1].Value.Replace('<Border x:Name="MainPill"', '<Border x:Name="MainPill" MinWidth="360" Height="32"')
 $view = $view.Replace('Padding="11,4,12,4"', 'Padding="11,0,12,0"').Replace('Margin="0,0,0,2.5"', 'Margin="0"')
 $view = $view.Replace('Visibility="Collapsed" Height="30"', 'Visibility="Collapsed" Height="28"')
+$view = $view.Replace('<!-- Model Group 1: Gemini -->', '<!-- Model Group 1: Primary Codex Pool -->').Replace('Text="Gemini Models"', 'Text="Codex"')
+$view = $view.Replace('<!-- Model Group 2: Claude &amp; GPT -->', '<!-- Model Group 2: Secondary Pool -->').Replace('<!-- Model Group 2: Claude & GPT -->', '<!-- Model Group 2: Secondary Pool -->').Replace('Text="Claude and GPT models"', 'Text="Secondary Pool"')
 $view = $view.Replace('简体中文 (CNY ¥)', '简体中文').Replace('繁體中文 (TWD NT$)', '繁體中文').Replace('English (USD $)', 'English (US)').Replace('English (EUR €)', 'English (EU)').Replace('日本語 (JPY ¥)', '日本語').Replace('한국어 (KRW ₩)', '한국어')
 Set-Content -LiteralPath (Join-Path $root 'ui\Views\MainWindow.xaml') -Value $view -Encoding UTF8
 $source = $source.Replace($xaml.Value, '[xml]$xaml = Get-Content -LiteralPath (Join-Path $scriptDir "Views\MainWindow.xaml") -Raw -Encoding UTF8')
