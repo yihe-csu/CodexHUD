@@ -474,16 +474,64 @@ public sealed class LocalTokenUsageReader
         return true;
     }
 
+    private static readonly TimeSpan ActiveRunStaleWindow = TimeSpan.FromMinutes(30);
+
     private static LocalRunSnapshot? BuildRun(FileLedger[] files, IEnumerable<Contribution> contributions)
     {
+        var contributionList = contributions as IList<Contribution> ?? contributions.ToList();
         var starts = files.Where(file => !file.Auxiliary).SelectMany(file => file.Runs
-            .Where(run => run.Kind == "task_started").Select(run => (File: file, Event: run)));
-        var start = starts.OrderByDescending(item => item.Event.At).FirstOrDefault();
+            .Where(run => run.Kind == "task_started").Select(run => (File: file, Event: run))).ToList();
+        if (starts.Count == 0) return null;
+
+        var sessionLatestActivity = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        void TrackActivity(string sessionId, DateTimeOffset at)
+        {
+            if (!sessionLatestActivity.TryGetValue(sessionId, out var prev) || at > prev)
+                sessionLatestActivity[sessionId] = at;
+        }
+        foreach (var file in files)
+        {
+            foreach (var r in file.Runs) TrackActivity(file.SessionId, r.At);
+            foreach (var e in file.Events) TrackActivity(file.SessionId, e.At);
+        }
+        foreach (var c in contributionList) TrackActivity(c.SessionId, c.At);
+
+        var latestObservedAt = sessionLatestActivity.Values.DefaultIfEmpty(DateTimeOffset.MinValue).Max();
+        var staleCutoff = latestObservedAt > DateTimeOffset.MinValue + ActiveRunStaleWindow
+            ? latestObservedAt - ActiveRunStaleWindow
+            : DateTimeOffset.MinValue;
+
+        var candidates = starts.Select(s =>
+        {
+            var sid = s.File.SessionId;
+            var sessionRuns = files.Where(f => f.SessionId == sid).SelectMany(f => f.Runs).ToList();
+            var ended = sessionRuns
+                .Where(run => run.Id == s.Event.Id && run.Kind != "task_started" && run.At >= s.Event.At)
+                .OrderByDescending(run => run.At).FirstOrDefault();
+            var superseded = sessionRuns.Any(run =>
+                run.Kind == "task_started" && run.Id != s.Event.Id && run.At > s.Event.At);
+            var lastAct = sessionLatestActivity.TryGetValue(sid, out var act) && act > s.Event.At ? act : s.Event.At;
+            var isFreshActive = ended is null && !superseded && lastAct >= staleCutoff;
+            return (Start: s, Ended: ended, LastActivity: lastAct, IsFreshActive: isFreshActive);
+        }).ToList();
+
+        // Prefer actively running non-stale turns over shorter side turns that started later and already completed.
+        var picked = candidates
+            .Where(c => c.IsFreshActive)
+            .OrderByDescending(c => c.LastActivity)
+            .ThenByDescending(c => c.Start.Event.At)
+            .FirstOrDefault();
+        if (picked.Start.File is null)
+        {
+            picked = candidates
+                .OrderByDescending(c => c.Ended?.At ?? c.Start.Event.At)
+                .ThenByDescending(c => c.Start.Event.At)
+                .FirstOrDefault();
+        }
+        var start = picked.Start;
         if (start.File is null) return null;
         var sessionId = start.File.SessionId;
-        var ended = files.Where(file => file.SessionId == sessionId).SelectMany(file => file.Runs)
-            .Where(run => run.Id == start.Event.Id && run.Kind != "task_started" && run.At >= start.Event.At)
-            .OrderByDescending(run => run.At).FirstOrDefault();
+        var endedRun = picked.Ended;
         var included = new HashSet<string>(StringComparer.Ordinal) { sessionId };
         bool changed;
         do
@@ -497,15 +545,15 @@ public sealed class LocalTokenUsageReader
         var usage = TokenBreakdown.Zero;
         long peak = 0;
         var steps = 0;
-        foreach (var contribution in contributions)
+        foreach (var contribution in contributionList)
         {
             if (!UsageEstimates.MatchesRun(contribution.SessionId, contribution.TurnId, contribution.RootTurnId, contribution.At,
-                sessionId, start.Event.Id, runRootTurnId, start.Event.At, ended?.At, childSessions)) continue;
+                sessionId, start.Event.Id, runRootTurnId, start.Event.At, endedRun?.At, childSessions)) continue;
             usage = usage.Add(contribution.Usage);
             peak = Math.Max(peak, contribution.Usage.TotalTokens);
             steps++;
         }
-        return new LocalRunSnapshot(sessionId, start.Event.Id, start.Event.At, ended?.At, ended is null, usage, steps, peak)
+        return new LocalRunSnapshot(sessionId, start.Event.Id, start.Event.At, endedRun?.At, endedRun is null, usage, steps, peak)
         { IncludedSessionIds = childSessions, RootTurnId = runRootTurnId };
     }
 

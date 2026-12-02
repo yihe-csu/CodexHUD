@@ -9,7 +9,7 @@
 
 [English](README.md) | **简体中文**
 
-![Version](https://img.shields.io/badge/Version-v1.1.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v1.1.1-6366F1?style=flat-square)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows)
 ![.NET](https://img.shields.io/badge/.NET-C%23%20%2B%20WPF-512BD4?style=flat-square&logo=dotnet)
 ![Live Run HUD](https://img.shields.io/badge/Live%20Run-8%20Skins%20%2B%20ECG-8B5CF6?style=flat-square)
@@ -232,7 +232,15 @@ Token 费用按 `src/CodexHUD.Core/Pricing/openai-api-prices.json` 分别核算�
 ## 版本演进
 
 <details open>
-<summary><b>v1.1.0 — 8 套工作模式皮肤、默认面板额度气压计与计费精度全面重构（当前版本）</b></summary>
+<summary><b>v1.1.1 — 多会话并发运行态选型修复（当前版本）</b></summary>
+
+- **修复长任务运行中被短会话抢占导致提前「结算」的问题**：`BuildRun()` 改为优先锁定仍在运行中（`ended == null`、未被同会话新轮次取代且 30 分钟内有活动）的主活跃任务，不再被中途穿插并已完成的短轮次抢占。
+- **回归测试覆盖**：新增多会话并发活跃轮次与 30 分钟僵尸会话过滤 2 条单元测试（`CodexHUD.Tests` 全量通过）。
+
+</details>
+
+<details>
+<summary><b>v1.1.0 — 8 套工作模式皮肤、默认面板额度气压计与计费精度全面重构</b></summary>
 
 - **8 套工作模式外观皮肤**（右键 `工作模式外观 ▸` 支持运行态 `0ms` 实时预览、6 语言本地化，配置保存于 `workTheme`）：
   - **2 套智能动态主题**：**成本温度自适应**（`<$0.15` 北极极光 → `$0.15–$0.70` Ultra 紫光 → `≥$0.70` 熔岩超频）与 **曲速引擎**（每逢 Token 步进脉冲星尘拉长并 3.2x 加速疾驰）。

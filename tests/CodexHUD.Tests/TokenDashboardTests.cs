@@ -314,6 +314,32 @@ internal static class TokenDashboardTests
             await File.WriteAllTextAsync(Path.Combine(dupMetaDir, "child-with-ctx.jsonl"), Meta("dm-c", "dm-p") + CtxRoot("dm-sub", "dm-1") + lateOldChildEv);
             var dupMetaSnap = await new LocalTokenUsageReader([dupMetaDir], Path.Combine(root, "dup-meta-cache.json")).RefreshAsync(CancellationToken.None);
             Equal(100, dupMetaSnap.CurrentRun!.Tokens.TotalTokens, "deduplication must preserve RootTurnId from whichever copy carries it");
+
+            // Regression 13: active long-running turn must NOT be preempted by a shorter side session that started later and completed
+            var concDir = Path.Combine(root, "concurrent-active");
+            Directory.CreateDirectory(concDir);
+            await File.WriteAllTextAsync(Path.Combine(concDir, "main.jsonl"), Meta("main-active")
+                + LifeNoRoot("task_started", 10, "t-main")
+                + Event(12, 180, 140, 20, 180, 140, 20));
+            await File.WriteAllTextAsync(Path.Combine(concDir, "side.jsonl"), Meta("side-short")
+                + LifeNoRoot("task_started", 20, "t-side")
+                + Event(22, 90, 70, 10, 90, 70, 10)
+                + LifeNoRoot("task_complete", 25, "t-side"));
+            var concSnap = await new LocalTokenUsageReader([concDir], Path.Combine(root, "conc-cache.json")).RefreshAsync(CancellationToken.None);
+            if (concSnap.CurrentRun is null || !concSnap.CurrentRun.IsRunning || concSnap.CurrentRun.Id != "t-main")
+                throw new InvalidOperationException($"Active turn must stay selected over completed side turn; got {concSnap.CurrentRun?.Id} running={concSnap.CurrentRun?.IsRunning}");
+
+            // Regression 14: stale unclosed turn (>30m older than latest activity) must NOT hijack a freshly completed turn
+            var staleDir = Path.Combine(root, "stale-active");
+            Directory.CreateDirectory(staleDir);
+            await File.WriteAllTextAsync(Path.Combine(staleDir, "old.jsonl"), Meta("old-crash")
+                + "{\"timestamp\":\"2026-12-01T00:00:05Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\",\"turn_id\":\"t-old\"}}\n");
+            await File.WriteAllTextAsync(Path.Combine(staleDir, "fresh.jsonl"), Meta("fresh-done")
+                + "{\"timestamp\":\"2026-12-01T02:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\",\"turn_id\":\"t-fresh\"}}\n"
+                + "{\"timestamp\":\"2026-12-01T02:00:09Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_complete\",\"turn_id\":\"t-fresh\"}}\n");
+            var staleSnap = await new LocalTokenUsageReader([staleDir], Path.Combine(root, "stale-cache.json")).RefreshAsync(CancellationToken.None);
+            if (staleSnap.CurrentRun is null || staleSnap.CurrentRun.IsRunning || staleSnap.CurrentRun.Id != "t-fresh")
+                throw new InvalidOperationException($"Stale crashed turn must not hijack fresh completed turn; got {staleSnap.CurrentRun?.Id} running={staleSnap.CurrentRun?.IsRunning}");
         }
         finally
         {

@@ -9,7 +9,7 @@ Live `5h` / `Weekly` quota tracking, **Ultra Violet Stardust Live Run Mode** wit
 
 **English** | [简体中文](README_ZH.md)
 
-![Version](https://img.shields.io/badge/Version-v1.1.0-6366F1?style=flat-square)
+![Version](https://img.shields.io/badge/Version-v1.1.1-6366F1?style=flat-square)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6?style=flat-square&logo=windows)
 ![.NET](https://img.shields.io/badge/.NET-C%23%20%2B%20WPF-512BD4?style=flat-square&logo=dotnet)
 ![Live Run HUD](https://img.shields.io/badge/Live%20Run-8%20Skins%20%2B%20ECG-8B5CF6?style=flat-square)
@@ -232,7 +232,15 @@ Run `.\Manage-Hud.ps1 -Action Uninstall` (stops the process and removes the curr
 ## Changelog
 
 <details open>
-<summary><b>v1.1.0 — 8 Live Run Skins, Quota Pressure Glow & Accounting Precision Overhaul (Current)</b></summary>
+<summary><b>v1.1.1 — Concurrent Multi-Session Active Run Fix (Current)</b></summary>
+
+- **Fix Premature Settlement During Concurrent Sessions**: `BuildRun()` now prioritizes actively running, non-stale turns (`ended == null` within a 30-minute activity window) over shorter side turns that started later and already completed, preventing CodexHUD from jumping to `✓ Settled` while your main long-running task is still executing.
+- **Regression Coverage**: Added unit tests verifying active-turn prioritization and stale unclosed-session filtering (`CodexHUD.Tests` all passing).
+
+</details>
+
+<details>
+<summary><b>v1.1.0 — 8 Live Run Skins, Quota Pressure Glow & Accounting Precision Overhaul</b></summary>
 
 - **8 Switchable Run Mode Skins** (`Right-Click → Run Mode Skin`, `0ms` live switching, 6-language i18n, saved as `workTheme`):
   - **2 Reactive Skins**: **Adaptive Heat** (`<$0.15` Aurora → `$0.15–$0.70` Ultra → `≥$0.70` Solar Flare) and **Warp Velocity** (star streaks elongate and accelerate `3.2x` on every token burst).
